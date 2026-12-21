@@ -72,13 +72,16 @@ def generate_passes(out):
 def render(spec,out,args):
     dump(out/'render_spec.json',spec)
     scene=Path(spec['scene_file']); script=ROOT/'render_job.py'
-    if args.ssh_target:
+    ssh_args=getattr(args,'ssh_args',None)
+    if ssh_args is None:
+        ssh_args=(args.ssh_target,) if getattr(args,'ssh_target',None) else ()
+    if ssh_args:
         # No persistent work required on pod. Remote stdout is tar only; logs go to stderr.
         with tarfile.open(out/'upload.tar','w') as t:
             for file,name in [(scene,'scene.blend'),(script,'render_job.py'),(out/'render_spec.json','job.json')]:t.add(file,arcname=name)
         command='set -eu; d=$(mktemp -d); trap \'rm -rf "$d"\' EXIT; cd "$d"; tar -xf -; mkdir out; '+shlex.quote(args.remote_blender)+' -b scene.blend --python-exit-code 1 --python render_job.py -- job.json out >&2; tar -C out -cf - .'
         with open(out/'upload.tar','rb') as inp,open(out/'download.tar','wb') as o,open(out/'blender.log','wb') as log:
-            subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=15',args.ssh_target,command],stdin=inp,stdout=o,stderr=log,check=True,timeout=7200)
+            subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=15',*ssh_args,command],stdin=inp,stdout=o,stderr=log,check=True,timeout=7200)
         with tarfile.open(out/'download.tar') as t:
             for member in t.getmembers():
                 if member.isdir():continue

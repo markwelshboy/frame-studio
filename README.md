@@ -50,7 +50,16 @@ The browser viewport is local WebGL and needs neither a running Blender process 
       ssh -o BatchMode=yes spa-pod '/opt/blender/blender --version'
       ./run.sh --ssh-target spa-pod --remote-blender /opt/blender/blender --device OPTIX
 
-  Replace the executable path with the actual one. SSH is distinct from the Comfy HTTP tunnel; HTTP cannot execute Blender. This release does not autodiscover a pod SSH endpoint. For a replacement pod, update the alias and restart Frame Studio, keeping the data directory. The worker streams the exact scene, script and manifest over SSH, uses a temporary directory, streams outputs back, and removes that directory on exit. It does not install software or modify the pod's Comfy directory.
+  Or use your existing pod-runtime VCP target (recommended on ddraigPC):
+
+      vcp target
+      ./run.sh --vcp-target active
+
+  `--vcp-target` alone is shorthand for active; `--vcp-target rp-krea2-wait-1` selects a named target. Reads `VCP_CONFIG` (default `~/.config/vcp/config.json`) once at startup, capturing the target name, pod ID and the full SSH argument list in memory. The remote device defaults to OPTIX. No changes to VCP configuration are made. Changing VCP's active target, or rewriting/removing its entry, does not redirect the running worker. Restart Frame Studio to select another pod. `FRAME_STUDIO_VCP_TARGET=active` is an equivalent environment default; do not combine it with `--ssh-target`. A missing or invalid requested target fails at startup rather than falling back to another pod.
+
+  Start the existing `rpods --tunnel ip vlm` tunnel to the **same pod** before launching. Frame Studio pins its SSH connection arguments, not the externally managed HTTP tunnel: leave that forwarding process attached to the same pod for the session. If you deliberately repoint localhost:47960, Comfy requests will follow the new listener, not the SSH snapshot. Use distinct local ports and `--comfy-url` for simultaneous pod sessions. The pinned target is shown in the startup log and backend status.
+
+  Replace the executable path with the actual one. SSH is distinct from the Comfy HTTP tunnel; HTTP cannot execute Blender. For a replacement pod, reconnect the tunnel and restart Frame Studio with the desired target, keeping the data directory. The worker streams the exact scene, script and manifest over SSH, uses a temporary directory, streams outputs back, and removes that directory on exit. It does not install software or modify the pod's Comfy directory.
 
 ## Explore and queue
 
@@ -94,7 +103,7 @@ Back up the data directory. Git tracks only application code, documentation and 
 
 This version retains the V2.4-specific scene adapter (curtain object names, room bounds, pivot presets and existing Comfy template mappings). A future reusable project manifest can generalize those without changing the local coordinator/remote worker split, making integration into Image Playground straightforward. Removing a queue row does not delete files. Active jobs cannot be interrupted from Frame Studio (the Comfy worker could be shared); queued jobs can be removed before execution.
 
-A confirmed Comfy prompt ID persists immediately. Restart resumes history/download for that ID. Temporary connection errors leave the known prompt waiting. If a pod was destroyed, its queue/history cannot be recovered; the job will fail after checking. Use Resume retrieval if the original pod becomes reachable, or Stage retry for a new job ID. An interrupted render or uncertain POST is never automatically resubmitted. Inspect the original Comfy queue before retrying. Initially offline Qwen jobs fail quickly before rendering; use Blender draft offline or stage and run when connected.
+A confirmed Comfy prompt ID persists immediately, together with the VCP target metadata when selected. Restart resumes history/download for that ID; a recorded VCP submission cannot be retrieved using a different snapshotted pod ID or endpoint. Reconnect its original target and tunnel, or stage a retry. Temporary connection errors leave the known prompt waiting. If a pod was destroyed, its queue/history cannot be recovered; the job will fail after checking. Use Resume retrieval if the original pod becomes reachable, or Stage retry for a new job ID. An interrupted render or uncertain POST is never automatically resubmitted. Inspect the original Comfy queue before retrying. Initially offline Qwen jobs fail quickly before rendering; use Blender draft offline or stage and run when connected.
 
 The app binds to loopback and has no multi-user authentication. Do not expose publicly. No browser direct cross-origin Comfy calls.
 

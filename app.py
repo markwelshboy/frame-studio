@@ -6,23 +6,38 @@ from pathlib import Path
 from urllib.parse import urlsplit, unquote
 import engine as E
 import project_data as P
+import vcp_target as V
 from zipfile import BadZipFile
 
-def parse():
+def parse(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8766)
     p.add_argument('--data',type=Path,default=P.default_data())
     p.add_argument('--import-project',type=Path,help='Import v0.1 ZIP or extracted project and exit')
     p.add_argument('--comfy-url',default=os.environ.get('FRAME_STUDIO_COMFY_URL','http://127.0.0.1:47960'))
     p.add_argument('--blender',default=os.environ.get('BLENDER','blender'))
-    p.add_argument('--ssh-target',default=os.environ.get('FRAME_STUDIO_SSH_TARGET'),help='OpenSSH host alias for remote Blender; omit for local')
+    remote=p.add_mutually_exclusive_group()
+    remote.add_argument('--ssh-target',default=os.environ.get('FRAME_STUDIO_SSH_TARGET'),help='OpenSSH host alias for remote Blender; omit for local')
+    remote.add_argument('--vcp-target',nargs='?',const='active',default=os.environ.get('FRAME_STUDIO_VCP_TARGET'),help='Snapshot active or named VCP target on startup (default when flag supplied: active)')
     p.add_argument('--remote-blender',default=os.environ.get('FRAME_STUDIO_REMOTE_BLENDER','/opt/blender/blender'));p.add_argument('--device',choices=['CPU','CUDA','OPTIX'],default=None)
     p.add_argument('--threads',type=int,default=8)
     p.add_argument('--allow-host',action='append',default=[],help='Additional trusted HTTP Host name (e.g. private reverse proxy)')
-    a=p.parse_args()
+    a=p.parse_args(argv)
+    if a.ssh_target and a.vcp_target:p.error('Choose either --ssh-target or --vcp-target (including environment defaults)')
+    a.vcp_snapshot=None
+    a.ssh_args=()
+    if a.vcp_target and not a.import_project:
+        try:a.vcp_snapshot=V.snapshot(a.vcp_target)
+        except ValueError as e:p.error(str(e))
+        a.ssh_args=a.vcp_snapshot.ssh
     if a.ssh_target and (a.ssh_target.startswith('-') or not re.fullmatch(r'[a-zA-Z0-9_.@:-]+',a.ssh_target)):p.error('Invalid SSH host alias')
-    a.device=a.device or ('OPTIX' if a.ssh_target else 'CPU');a.data=a.data.expanduser().resolve()
+    if a.ssh_target:a.ssh_args=(a.ssh_target,)
+    a.device=a.device or ('OPTIX' if a.ssh_args else 'CPU');a.data=a.data.expanduser().resolve()
     return a
+def backend_label(a):
+    pinned=getattr(a,'vcp_snapshot',None)
+    return pinned.label if pinned else ('SSH '+a.ssh_target if a.ssh_target else 'Local '+a.blender)
+
 class Studio:
     def __init__(self,args,start=True):
         self.args=args;self.root=args.data;self.root.mkdir(parents=True,exist_ok=True);self.jobsroot=self.root/'jobs';self.jobsroot.mkdir(exist_ok=True)
@@ -85,7 +100,7 @@ class Studio:
             elif action=='retry' and j['status'] in {'Failed','Interrupted'}:
                 # New immutable entry avoids conflicting with previous Comfy IDs or artifacts.
                 n=copy.deepcopy(j);n['id']='job-'+E.uuid.uuid4().hex;n['status']='Staged'
-                for k in ('error','prompt_id','artifacts','started','finished','archived'):n.pop(k,None)
+                for k in ('error','prompt_id','artifacts','started','finished','archived','submitted_vcp_target'):n.pop(k,None)
                 self.state['jobs'].append(n)
             else:raise ValueError('Action not available for this state')
             self.save()
@@ -93,6 +108,13 @@ class Studio:
         with self.lock:
             j=next(j for j in self.state['jobs'] if j['id']==jid)
             j.update(status=status,**kw);self.save()
+    def check_submission_target(self,j):
+        old=j.get('submitted_vcp_target')
+        if not old:return # legacy/mode without VCP
+        pinned=getattr(self.args,'vcp_snapshot',None)
+        same=bool(pinned and old.get('endpoint')==pinned.endpoint and old.get('pod_id')==pinned.pod_id)
+        if not same:
+            raise RuntimeError(f"Prompt belongs to VCP target {old['name']} ({old['endpoint']}); reconnect its original tunnel and restart Frame Studio with that target, or stage a retry.")
     def work(self):
         while True:
             with self.lock:
@@ -112,9 +134,14 @@ class Studio:
                     E.render(spec,out,self.args)
                     if j['preset']!='Blender draft':
                         update('Uploading');remote=self.comfy.upload(out/'geometry_edges.png')
-                        pid=self.comfy.submit(out,spec,remote);self.update(jid,'Submitted',prompt_id=pid)
+                        pid=self.comfy.submit(out,spec,remote)
+                        pinned=getattr(self.args,'vcp_snapshot',None)
+                        self.update(jid,'Submitted',prompt_id=pid,submitted_vcp_target=pinned.public() if pinned else None)
                         j['prompt_id']=pid
-                if j.get('prompt_id'):self.comfy.retrieve(j['prompt_id'],out,j['dimensions'],update)
+                        j['submitted_vcp_target']=pinned.public() if pinned else None
+                if j.get('prompt_id'):
+                    self.check_submission_target(j)
+                    self.comfy.retrieve(j['prompt_id'],out,j['dimensions'],update)
                 artifacts={p.name:E.sha(p) for p in out.iterdir() if p.is_file() and not p.name.endswith(('.tmp','.tar')) and p.name!='artifacts.json'}
                 E.dump(out/'artifacts.json',artifacts)
                 self.update(jid,'Completed',error=None,artifacts=list(artifacts),finished=time.time())
@@ -150,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
             a=self.studio.args
             try:self.studio.comfy.json('/system_stats',timeout=3);connected=True
             except Exception:connected=False
-            return self.reply(200,{'comfy':connected,'url':a.comfy_url,'blender':('SSH '+a.ssh_target if a.ssh_target else 'Local '+a.blender),'device':a.device,'local_blender_available':bool(a.ssh_target or shutil.which(a.blender))})
+            return self.reply(200,{'comfy':connected,'url':a.comfy_url,'blender':backend_label(a),'device':a.device,'local_blender_available':bool(a.ssh_args or shutil.which(a.blender)),'vcp_target':a.vcp_snapshot.public() if a.vcp_snapshot else None})
         if path.startswith('/artifacts/'):
             seg=unquote(path).split('/')
             if len(seg)==4 and re.fullmatch(r'job-[A-Za-z0-9_-]{1,140}',seg[2]) and re.fullmatch(r'[A-Za-z0-9_.-]+',seg[3]) and not seg[3].startswith('.') and not seg[3].endswith(('.tmp','.tar')):
@@ -190,7 +217,7 @@ def main():
     except (ValueError, OSError, KeyError, TypeError, BadZipFile) as e:
         raise SystemExit(f'Project setup: {e}') from e
     server=ThreadingHTTPServer((args.host,args.port),Handler);server.studio=studio
-    print(f'Frame Studio: http://{args.host}:{args.port}\nLocal data: {args.data}\nComfyUI: {args.comfy_url}\nBlender: {args.ssh_target or args.blender} ({args.device})',flush=True)
+    print(f'Frame Studio: http://{args.host}:{args.port}\nLocal data: {args.data}\nComfyUI: {args.comfy_url}\nBlender: {backend_label(args)} ({args.device})',flush=True)
     try:server.serve_forever()
     except KeyboardInterrupt:pass
     finally:server.server_close()
