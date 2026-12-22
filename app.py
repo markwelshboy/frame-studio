@@ -78,7 +78,7 @@ class Studio:
                 prompt=item.get('prompt',E.default_prompt(s,self.project));seed=item.get('seed',42)
                 if not isinstance(prompt,str) or len(prompt)>20000 or not prompt.strip():raise ValueError('Invalid prompt')
                 if type(seed) is not int or not 0<=seed<=2**53-1:raise ValueError('Invalid seed')
-                staged.append({'id':jid,'shot':s,'preset':p,'output':o,'dimensions':dims,'prompt':prompt,'seed':seed,'status':'Staged','scene_sha256':self.scene_hash})
+                staged.append({'id':jid,'shot':s,'preset':p,'output':o,'dimensions':dims,'prompt':prompt,'seed':seed,'status':'Staged','scene_sha256':prev.get(jid,{}).get('scene_sha256',self.scene_hash)})
             self.state['jobs']=[j for j in self.state['jobs'] if j['status']!='Staged']+staged;self.save()
             return self.snapshot()
     def run(self):
@@ -97,9 +97,12 @@ class Studio:
                 else:self.state['jobs'].remove(j)
             elif action=='resume' and j.get('prompt_id') and j['status'] in {'Failed','Interrupted'}:
                 j['status']='Queued';j['error']=None;self.signal.set()
-            elif action=='retry' and j['status'] in {'Failed','Interrupted'}:
+            elif ((action=='retry' and j['status'] in {'Failed','Interrupted'}) or
+                  (action=='production' and j['status']=='Completed')):
                 # New immutable entry avoids conflicting with previous Comfy IDs or artifacts.
                 n=copy.deepcopy(j);n['id']='job-'+E.uuid.uuid4().hex;n['status']='Staged'
+                if action=='production':
+                    n.update(preset='Production plate',output='',dimensions=E.dimensions(n['shot'],'Production plate'))
                 for k in ('error','prompt_id','artifacts','started','finished','archived','submitted_vcp_target'):n.pop(k,None)
                 self.state['jobs'].append(n)
             else:raise ValueError('Action not available for this state')

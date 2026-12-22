@@ -53,6 +53,57 @@ class Checks(unittest.TestCase):
             st.run();st.reconcile([]);self.assertEqual(st.snapshot()['jobs'][0]['status'],'Queued')
             st.update('job-test','Submitted',prompt_id='test')
             nxt=app.Studio(args,start=False);self.assertEqual(nxt.snapshot()['jobs'][0]['status'],'Queued')
+    def test_render_resolution_and_production(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args=SimpleNamespace(data=Path(tmp),comfy_url='http://127.0.0.1:1')
+            create_project(args.data/'project')
+            st=app.Studio(args,start=False);s=shot();s.update(w=512,h=288)
+            st.shots([s])
+            job={'id':'job-review','shot':s,'preset':'Qwen preview','prompt':'Keep this prompt','seed':123}
+            st.reconcile([job])
+            self.assertEqual(st.snapshot()['jobs'][0]['dimensions'],[512,288])
+            for size in ('1024','2048','4096'):
+                job['output']=size
+                st.reconcile([job])
+                self.assertEqual(st.snapshot()['jobs'][0]['dimensions'],[int(size),int(size)*9//16])
+            job['output']='exact';st.reconcile([job])
+            st.update('job-review','Completed',prompt_id='old-comfy-id',artifacts=['qwen.png'],finished=123,archived=True)
+            original=st.snapshot()['jobs'][0]
+            st.action('job-review','production')
+            review,prod=st.snapshot()['jobs']
+            self.assertEqual(review,original)
+            self.assertNotEqual(prod['id'],review['id'])
+            self.assertEqual(prod['preset'],'Production plate')
+            self.assertEqual(prod['dimensions'],[2048,1152])
+            self.assertEqual(prod['status'],'Staged')
+            for key in ('shot','prompt','seed','scene_sha256'):
+                self.assertEqual(review[key],prod[key])
+            for key in ('prompt_id','artifacts','finished','archived'):
+                self.assertNotIn(key,prod)
+            # Rendering a new resolution does not change the snapshotted scene.
+            st.scene_hash='future-scene-hash'
+            prod['output']='1024'
+            st.reconcile([prod])
+            self.assertEqual(st.snapshot()['jobs'][1]['dimensions'],[1024,576])
+            self.assertEqual(st.snapshot()['jobs'][1]['scene_sha256'],original['scene_sha256'])
+            st.run()
+            self.assertEqual(st.snapshot()['jobs'][1]['status'],'Queued')
+    def test_qwen_resolution_submission(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp);c=E.Comfy('http://127.0.0.1:1',create_project(out/'project'))
+            for w,h in ((512,512),(1024,1024),(2048,2048),(2048,1152),(1152,2048),(4096,2304)):
+                with self.subTest(w=w,h=h):
+                    spec={'shot':shot(),'dimensions':[w,h],'id':'job-test','prompt':'Test','seed':42}
+                    with patch.object(c,'json',return_value={'prompt_id':'fake'}) as request:
+                        c.submit(out,spec,'test.png')
+                    req=request.call_args.args[1]
+                    self.assertEqual(req['prompt']['71']['inputs']['width'],w)
+                    self.assertEqual(req['prompt']['71']['inputs']['height'],h)
+                    self.assertEqual(req['prompt']['24']['inputs']['resolution'],max(w,h))
+                    ui={n['id']:n['widgets_values'] for n in req['extra_data']['extra_pnginfo']['workflow']['nodes']}
+                    self.assertEqual(ui[71][:2],[w,h])
+                    self.assertEqual(ui[24][2],max(w,h))
     def test_comfy(self):
         server=ThreadingHTTPServer(('127.0.0.1',0),FakeComfy);threading.Thread(target=server.serve_forever,daemon=True).start()
         try:
