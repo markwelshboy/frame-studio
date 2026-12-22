@@ -101,7 +101,7 @@ class Comfy:
         if isinstance(body,dict):body=json.dumps(body).encode();headers={'Content-Type':'application/json',**(headers or {})}
         try:
             with urlopen(Request(self.url+path,data=body,headers=headers or {}),timeout=timeout) as r:return r.read()
-        except HTTPError as e:raise RuntimeError(f'ComfyUI HTTP {e.code}: '+e.read().decode(errors='replace')[:3000]) from e
+        except HTTPError as e:raise RuntimeError(f'ComfyUI HTTP {e.code}: '+e.read().decode(errors='replace')) from e
     def json(self,path,body=None,timeout=30):return json.loads(self.request(path,body,timeout=timeout))
     def upload(self,file):
         boundary=uuid.uuid4().hex; name=sha(file)+'.png'
@@ -117,6 +117,18 @@ class Comfy:
         ui=json.loads((self.project/'workflows'/f'qwen21_spa_v24_{base}.json').read_text())
         vals={24:{'prompt':spec['prompt'],'resolution':max(w,h)},26:{'noise_seed':spec['seed']},43:{'image':remote},71:{'width':w,'height':h},16:{'filename_prefix':prefix}}
         for i,kv in vals.items():api[str(i)]['inputs'].update(kv)
+        # Legacy templates included the model category in ModelPatchLoader.name.
+        # ComfyUI expects a filename relative to its models/model_patches root.
+        patch_names={}
+        for node_id,node in api.items():
+            if node.get('class_type')=='ModelPatchLoader':
+                name=node['inputs'].get('name')
+                if isinstance(name,str):
+                    normalized=name.replace('\\','/')
+                    if normalized.startswith('model_patches/'):
+                        name=normalized.removeprefix('model_patches/')
+                        node['inputs']['name']=name
+                    patch_names[str(node_id)]=name
         for node in ui['nodes']:
             i=node['id']; v=node.get('widgets_values')
             if i==24:v[0]=spec['prompt'];v[2]=max(w,h)
@@ -124,6 +136,7 @@ class Comfy:
             elif i==43:v[0]=remote
             elif i==71:v[0:2]=[w,h]
             elif i==16:v[0]=prefix
+            elif str(i) in patch_names and isinstance(v,list) and v:v[0]=patch_names[str(i)]
         dump(out/'prompt_api.json',api);dump(out/'workflow.json',ui)
         # Save request before sending; unknown submission outcomes must not auto-retry.
         req={'prompt':api,'client_id':spec['id'],'extra_data':{'extra_pnginfo':{'workflow':ui}}}

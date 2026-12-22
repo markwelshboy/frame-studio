@@ -147,7 +147,9 @@ class Studio:
                 self.update(jid,'Completed',error=None,artifacts=list(artifacts),finished=time.time())
             except Exception as e:
                 (out/'error.log').write_text(traceback.format_exc())
-                self.update(jid,'Failed',error=str(e)[:1800],finished=time.time(),artifacts=[p.name for p in out.iterdir() if p.is_file() and not p.name.endswith(('.tmp','.tar'))])
+                error=str(e)
+                if len(error)>65536:error=error[:65536]+'\n[Truncated; see error.log for full details.]'
+                self.update(jid,'Failed',error=error,finished=time.time(),artifacts=[p.name for p in out.iterdir() if p.is_file() and not p.name.endswith(('.tmp','.tar'))])
 class Handler(BaseHTTPRequestHandler):
     server_version='FrameStudio/0.2'
     def reply(self,code,data,content='application/json'):

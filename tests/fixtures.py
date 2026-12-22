@@ -17,9 +17,10 @@ def create_project(root):
             nodes={str(i):{'inputs':{}} for i in (24,26,43,71,16,21,68)}
             nodes['21']['inputs']['denoise']=1
             nodes['68']['inputs']['strength']=1
+            nodes['61']={'class_type':'ModelPatchLoader','inputs':{'name':'model_patches/qwen_image_2.1_fun_controlnet_union_bf16.safetensors'}}
             path.write_text(json.dumps(nodes))
         elif 'workflows/' in n:
-            path.write_text(json.dumps({'nodes':[{'id':i,'widgets_values':[None]*3} for i in (24,26,43,71,16)]}))
+            path.write_text(json.dumps({'nodes':[{'id':i,'widgets_values':[None]*3} for i in (24,26,43,71,16)]+[{'id':61,'type':'ModelPatchLoader','widgets_values':['model_patches/qwen_image_2.1_fun_controlnet_union_bf16.safetensors']}]}))
         elif n.endswith('.json'):
             path.write_text('{}')
         else:

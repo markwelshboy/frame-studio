@@ -65,6 +65,36 @@ class Checks(unittest.TestCase):
                 self.assertEqual(req['prompt']['24']['inputs']['resolution'],512);self.assertEqual(req['prompt']['21']['inputs']['denoise'],1)
                 self.assertEqual(req['prompt']['68']['inputs']['strength'],1)
                 self.assertIn('workflow',req['extra_data']['extra_pnginfo'])
+                expected_patch='qwen_image_2.1_fun_controlnet_union_bf16.safetensors'
+                self.assertEqual(req['prompt']['61']['inputs']['name'],expected_patch)
+                ui=req['extra_data']['extra_pnginfo']['workflow']
+                self.assertEqual(next(n for n in ui['nodes'] if n['id']==61)['widgets_values'][0],expected_patch)
+                self.assertEqual(json.loads((out/'prompt_api.json').read_text())['61']['inputs']['name'],expected_patch)
+                # Imported templates must not be changed on disk.
+                self.assertEqual(json.loads((c.project/'workflows/qwen21_spa_v24_B_left_api.json').read_text())['61']['inputs']['name'],'model_patches/'+expected_patch)
                 c.retrieve(pid,out,[512,288],lambda *a:None);self.assertTrue((out/'qwen.png').exists())
         finally:server.shutdown();server.server_close()
+    def test_model_patch_paths(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            c=E.Comfy('http://127.0.0.1:1',create_project(out/'project'))
+            template=c.project/'workflows/qwen21_spa_v24_B_left_api.json'
+            spec={'shot':shot(),'dimensions':[512,512],'id':'job-test','prompt':'Test','seed':42}
+            for source,expected in [('patch.safetensors','patch.safetensors'),
+                ('subfolder/patch.safetensors','subfolder/patch.safetensors'),
+                ('model_patches/subfolder/patch.safetensors','subfolder/patch.safetensors'),
+                (r'model_patches\subfolder\patch.safetensors','subfolder/patch.safetensors')]:
+                with self.subTest(source=source):
+                    api=json.loads(template.read_text())
+                    api['61']['inputs']['name']=source
+                    api['90']={'class_type':'OtherLoader','inputs':{'name':'model_patches/other.safetensors'}}
+                    template.write_text(json.dumps(api))
+                    with patch.object(c,'json',return_value={'prompt_id':'fake'}) as request:
+                        c.submit(out,spec,'test.png')
+                    req=request.call_args.args[1]
+                    self.assertEqual(req['prompt']['61']['inputs']['name'],expected)
+                    self.assertEqual(req['prompt']['90']['inputs']['name'],'model_patches/other.safetensors')
+                    ui=req['extra_data']['extra_pnginfo']['workflow']
+                    self.assertEqual(next(n for n in ui['nodes'] if n['id']==61)['widgets_values'][0],expected)
 if __name__=='__main__':unittest.main()
