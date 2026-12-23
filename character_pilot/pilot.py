@@ -39,7 +39,17 @@ def preflight(url, model):
     missing = [name for name in NODES if name not in info]
     if missing:
         raise RuntimeError("Missing ComfyUI nodes: " + ", ".join(missing))
-    models = info["SAM3DBody_Loader"]["input"]["required"]["model_file"][0]
+    # Legacy V1 nodes expose [choices, config]; native V3 nodes expose
+    # ["COMBO", {"options": choices}]. Never treat the type name as choices.
+    spec = info["SAM3DBody_Loader"]["input"]["required"]["model_file"]
+    if isinstance(spec, (list, tuple)) and spec and isinstance(spec[0], (list, tuple)):
+        models = spec[0]
+    elif (isinstance(spec, (list, tuple)) and len(spec) >= 2
+          and spec[0] == "COMBO" and isinstance(spec[1], dict)
+          and isinstance(spec[1].get("options"), (list, tuple))):
+        models = spec[1]["options"]
+    else:
+        raise RuntimeError(f"Unrecognized SAM3DBody_Loader model_file schema: {spec!r}")
     if model not in models:
         raise RuntimeError(f"Model {model!r} not listed by loader. Available: {models}")
     return info
