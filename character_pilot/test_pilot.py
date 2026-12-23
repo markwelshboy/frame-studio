@@ -31,6 +31,21 @@ class PilotTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 pilot.preflight('http://localhost',pilot.MODEL)
 
+    def test_native_combo_preflight(self):
+        info = {n:{} for n in pilot.NODES}
+        required = {'model_file': ['COMBO', {'options': [pilot.MODEL]}]}
+        info['SAM3DBody_Loader'] = {'input': {'required': required}}
+        with patch.object(pilot, 'request', return_value=info):
+            self.assertIs(pilot.preflight('http://localhost', pilot.MODEL), info)
+            with self.assertRaisesRegex(RuntimeError, 'not listed'):
+                pilot.preflight('http://localhost', 'missing.safetensors')
+            required['model_file'][1]['options'] = []
+            with self.assertRaisesRegex(RuntimeError, r'Available: \[\]'):
+                pilot.preflight('http://localhost', pilot.MODEL)
+            required['model_file'] = ['COMBO', {}]
+            with self.assertRaisesRegex(RuntimeError, 'Unrecognized'):
+                pilot.preflight('http://localhost', pilot.MODEL)
+
     def test_glb_header(self):
         doc={'skins':[{'joints':list(range(127))}],
              'nodes':[{'mesh':0,'skin':0}],'animations':[{}]}
