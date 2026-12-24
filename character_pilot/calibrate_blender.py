@@ -12,14 +12,31 @@ def load(path):
     bpy.ops.import_scene.gltf(filepath=str(path))
     objects = list(bpy.context.scene.objects)
     rigs = [o for o in objects if o.type == 'ARMATURE']
-    meshes = [o for o in objects if o.type == 'MESH']
-    if len(rigs) != 1 or not meshes:
-        raise ValueError(f"{path}: expected one armature and body meshes")
+    if len(rigs) != 1:
+        raise ValueError(f"{path}: expected one armature, found {len(rigs)}")
+    rig = rigs[0]
+    # Blender's glTF importer can create hidden mesh objects for bone display.
+    # They are NOT part of the body and must not affect its metric bounds.
+    meshes = [o for o in objects if o.type == 'MESH' and
+              any(m.type == 'ARMATURE' and m.object == rig
+                  for m in o.modifiers)]
+    if not meshes:
+        raise ValueError(f"{path}: no skinned body mesh bound to {rig.name!r}")
+    excluded = [o.name for o in objects if o.type == 'MESH' and o not in meshes]
+    print(f"{path.name}: measuring skinned meshes {[o.name for o in meshes]}; "
+          f"excluding other meshes {excluded}", flush=True)
+    # Scale only the imported character hierarchy, not auxiliary bone shapes.
+    character_objects = set([rig, *meshes])
+    for obj in list(character_objects):
+        parent = obj.parent
+        while parent is not None:
+            character_objects.add(parent)
+            parent = parent.parent
     frames = [a.frame_range[0] for a in bpy.data.actions]
     frame = min(frames) if frames else 1
     bpy.context.scene.frame_set(math.floor(frame), subframe=frame % 1)
     bpy.context.view_layer.update()
-    return objects, meshes
+    return [o for o in objects if o in character_objects], meshes
 
 
 def bounds(meshes):
