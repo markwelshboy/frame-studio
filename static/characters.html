@@ -3,49 +3,86 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Frame Studio · Character inspection</title>
+<title>Frame Studio · Character Lab</title>
 <link rel="stylesheet" href="/characters.css">
 <script type="importmap">{"imports":{"three":"/character-vendor/build/three.module.js","three/addons/":"/character-vendor/examples/jsm/"}}</script>
 </head>
 <body>
 <header class="topbar"><a class="brand" href="/"><span class="logo"></span>Frame Studio</a>
-<nav aria-label="Workspace"><a href="/">Camera explorer</a><a href="/#queue">Render queue</a><a class="active" href="/characters" aria-current="page">Characters</a></nav>
-<div class="local"><span></span> Local inspection</div></header>
+<nav aria-label="Workspace"><a href="/">Camera explorer</a><a href="/#queue">Render queue</a><a class="active" href="/characters" aria-current="page">Character Lab</a></nav>
+<div class="local"><span></span> Local workspace</div></header>
 <div class="workspace">
 <aside class="library">
   <div class="section"><div class="row"><h2>Character trials</h2><button class="iconbtn" id="refresh" title="Refresh trials" aria-label="Refresh trials">↻</button></div><div id="root" class="path"></div><div id="trialList" class="trial-list"></div><p id="catalogMessage" class="muted"></p></div>
   <div class="section"><h2>Pose</h2><div id="poseList" class="pose-list"></div></div>
-  <div class="section"><h2>Scale</h2><label class="toggle"><input type="checkbox" id="metric" checked disabled><span>Calibrate to known height</span></label><p id="scaleNote" class="muted"></p></div>
+  <div class="section"><h2>Scale</h2><label class="toggle"><input type="checkbox" id="metric" checked disabled><span>Use metric calibration</span></label><p id="scaleNote" class="muted"></p><div class="stack gap"><button id="calibrate" disabled>Calibrate corrected height</button><button id="loadCalibrationPose" disabled>Load calibration posture</button><button id="resetCalibration" disabled>Use original height basis</button></div><p class="hint">Correct standing posture first; the resulting scale is shared by all poses in this trial.</p></div>
   <div class="section"><h2>Display</h2><div class="seg"><button id="solid" class="selected">Solid</button><button id="wire">Wireframe</button></div><label class="toggle"><input type="checkbox" id="mesh" checked> Body mesh</label><label class="toggle"><input type="checkbox" id="skeleton"> Skeleton overlay</label><label class="toggle"><input type="checkbox" id="grid" checked> Metric grid</label></div>
+  <div class="section"><div class="row"><h2>Saved poses</h2><span id="revisionCount" class="muted">0</span></div><div id="revisionList" class="trial-list gap"></div><p id="revisionNote" class="hint">Save a revision to keep your corrections locally.</p></div>
 </aside>
 <main class="main">
-  <div class="heading"><div><h1 id="title">Character inspection</h1><div id="subtitle" class="muted">Select a reconstruction trial.</div></div><span class="tag">First posed frame</span></div>
+  <div class="heading"><div><h1 id="title">Character Lab</h1><div id="subtitle" class="muted">Select a reconstruction trial.</div></div><div class="heading-actions"><span id="dirtyBadge" class="tag">Source</span><button id="saveRevision" class="primary" disabled>Save revision</button><button id="exportGLB" disabled title="Download a static posed rig as GLB">Export GLB</button></div></div>
   <div class="viewport">
-    <div class="toolbar"><div class="seg views" aria-label="Camera view"><button data-view="orbit" class="selected" title="Perspective orbit">Orbit</button><button data-view="front">Front</button><button data-view="back">Rear</button><button data-view="left">Left</button><button data-view="right">Right</button><button data-view="top">Top</button></div><button id="fit" title="Fit model to viewport">Fit view</button></div>
+    <div class="toolbar"><div class="seg views" aria-label="Camera view"><button data-view="orbit" class="selected" title="Perspective orbit">Orbit</button><button data-view="front">Front</button><button data-view="back">Rear</button><button data-view="left">Left</button><button data-view="right">Right</button><button data-view="top">Top</button></div><div class="seg viewactions"><button id="compare" title="Compare the original reconstruction at the same placement and scale" disabled>Show source</button><button id="fit" title="Fit model to viewport">Fit view</button></div></div>
     <div id="canvasHost" class="canvas"></div>
     <div id="empty" class="viewer-message" role="status"><strong>Loading character trials…</strong><span></span></div>
-    <div class="view-foot"><span id="viewAxes">Y up · glTF axes</span><span>Drag to orbit · Right drag to pan · Scroll to zoom</span></div>
+    <div class="view-foot"><span id="viewAxes">Y up · glTF axes</span><span id="viewHelp">Drag to orbit · Right drag to pan · Scroll to zoom</span></div>
   </div>
   <div class="measurements">
     <div><span>Width · X</span><strong id="dimX">—</strong></div>
     <div><span>Vertical · Y</span><strong id="dimY">—</strong></div>
     <div><span>Depth · Z</span><strong id="dimZ">—</strong></div>
     <div><span>Uniform scale</span><strong id="scale">—</strong></div>
-    <div><span>Joints</span><strong id="joints">—</strong></div>
+    <div><span>Surface clearance</span><strong id="clearance">—</strong></div>
   </div>
   <p id="measurementNote" class="muted measurement-note">Dimensions are posed mesh bounding extents, not individual body measurements.</p>
+  <p id="labMessage" role="status" class="muted"></p>
 </main>
-<aside class="references">
-  <div class="section"><h2>Reference comparison</h2><div id="refName" class="muted"></div><button id="refOpen" class="photo" disabled title="Enlarge reference"><img id="refImage" alt="Selected reference photograph" hidden><span id="refEmpty">No reference selected</span></button><div id="refList" class="ref-list"></div><div id="refNote" class="muted"></div></div>
-  <div class="section"><h2>Trial details</h2><dl class="details"><dt>Known height</dt><dd id="height">—</dd><dt>Raw standing height</dt><dd id="rawHeight">—</dd><dt>Pose</dt><dd id="poseInfo">—</dd><dt>File size</dt><dd id="fileSize">—</dd></dl><p class="muted">Front and rear are glTF axis views; inspect the face to verify the actual orientation. No files are modified.</p></div>
+<aside class="references inspector">
+  <div class="inspector-tabs seg"><button class="selected" data-panel="align">Align</button><button data-panel="joint">Joints</button><button data-panel="refs">Refs</button></div>
+  <div id="panel-align" class="inspector-page">
+    <div class="section"><div class="row"><h2>Global alignment</h2><button id="resetAlignment" disabled class="small">Reset</button></div>
+      <p class="hint">Rotate around the body centre. Y is up; the table runs along Z.</p>
+      <div class="field-title">Rotation <span>degrees</span></div>
+      <div id="rotationFields" class="axis-fields"></div>
+      <div class="field-title">Translation <span>centimetres</span></div>
+      <div id="translationFields" class="axis-fields"></div>
+      <div class="seg gap"><button id="pitchMinus" disabled>−5° pitch</button><button id="pitchPlus" disabled>+5° pitch</button></div>
+    </div>
+    <div class="section"><h2>Support surface</h2>
+      <div class="seg" id="supportModes"><button data-support="none" class="selected">None</button><button data-support="floor">Floor</button><button data-support="table">Table</button></div>
+      <div id="tableControls" hidden>
+        <div class="field-title" id="tableSize"></div><p id="tableSource" class="hint"></p>
+        <label class="field-inline">Top height (cm)<input id="supportHeight" type="number" min="10" max="200" step="1" value="78"></label>
+        <label class="toggle"><input type="checkbox" id="xray"> Transparent pad</label>
+      </div>
+      <button id="snap" class="wide gap" disabled>Snap to surface</button>
+      <p id="contactNote" class="hint">Set a support surface to measure clearance.</p>
+    </div>
+    <div class="section"><h2>Pose basis</h2><div class="seg"><button id="baseSource" class="selected" disabled>Reconstructed</button><button id="baseDefault" disabled>GLB default</button></div><p class="hint">GLB default is the unanimated node state, not necessarily a neutral anatomy pose.</p><button id="resetAll" class="wide gap" disabled>Reset all edits</button></div>
+  </div>
+  <div id="panel-joint" class="inspector-page" hidden>
+    <div class="section"><h2>Joint corrections</h2><p class="hint">Select a joint on the skeleton or from the dropdown. Offsets rotate its local axes; descendants follow.</p>
+      <label class="field-title" for="jointSearch">Find joint</label><input id="jointSearch" class="wide" type="search" placeholder="Name or index" disabled>
+      <select id="jointSelect" class="wide gap" size="8" aria-label="Rig joints" disabled></select>
+      <div class="row gap"><strong id="jointName">No joint selected</strong><button id="resetJoint" class="small" disabled>Reset</button></div>
+      <p id="jointInfo" class="hint"></p><div id="jointFields" class="axis-fields"></div>
+      <p id="jointCount" class="hint">—</p>
+      <button id="resetJoints" class="wide gap" disabled>Reset all joint offsets</button>
+    </div>
+  </div>
+  <div id="panel-refs" class="inspector-page" hidden>
+    <div class="section"><h2>Reference comparison</h2><div id="refName" class="muted"></div><button id="refOpen" class="photo" disabled title="Enlarge reference"><img id="refImage" alt="Selected reference photograph" hidden><span id="refEmpty">No reference selected</span></button><div id="refList" class="ref-list"></div><div id="refNote" class="muted"></div></div>
+  </div>
+  <div class="section"><h2>Trial details</h2><dl class="details"><dt>Known height</dt><dd id="height">—</dd><dt>Raw standing height</dt><dd id="rawHeight">—</dd><dt>Height basis</dt><dd id="heightBasis">—</dd><dt>Pose</dt><dd id="poseInfo">—</dd><dt>Joints</dt><dd id="joints">—</dd><dt>File size</dt><dd id="fileSize">—</dd></dl><p class="muted">Axis views are glTF coordinates; verify anatomy visually. Original files are not modified.</p></div>
 </aside>
 </div>
 <dialog id="photoDialog"><button id="closePhoto">Close ×</button><img id="largePhoto" alt="Enlarged reference photograph"></dialog>
+<dialog id="saveDialog"><form id="saveForm"><h2>Save pose revision</h2><label class="field-title" for="revisionName">Revision name</label><input class="wide" id="revisionName" maxlength="100" required><p class="hint">Saves alignment, joint offsets and surface settings in the trial directory, not in Git.</p><div class="dialog-actions"><button type="button" id="cancelSave">Cancel</button><button class="primary" type="submit" id="confirmSave">Save revision</button></div></form></dialog>
 <script type="module">
 import('/character-viewer.js').catch(e=>{
  const box=document.getElementById('empty');
  box.hidden=false;
- box.querySelector('strong').textContent='Character viewer could not start';
+ box.querySelector('strong').textContent='Character Lab could not start';
  box.querySelector('span').textContent='Install the local dependency: npm ci --prefix character_pilot/viewer. Reload after installation. '+e.message;
 });
 </script>

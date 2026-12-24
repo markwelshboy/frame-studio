@@ -3,11 +3,12 @@
 import argparse, copy, json, mimetypes, re, shutil, threading, time, traceback, os, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, unquote
+from urllib.parse import urlsplit, unquote, parse_qs
 import engine as E
 import project_data as P
 import vcp_target as V
 import character_viewer as C
+import character_lab as L
 from zipfile import BadZipFile
 
 def parse(argv=None):
@@ -179,8 +180,14 @@ class Handler(BaseHTTPRequestHandler):
         path=urlsplit(self.path).path
         if path=='/':return self.file(E.ROOT/'static/index.html')
         if path=='/characters':return self.file(E.ROOT/'static/characters.html')
+        if path=='/character-lab.js':return self.file(E.ROOT/'static/character-lab.js')
         if path=='/character-viewer.js':return self.file(E.ROOT/'static/character-viewer.js')
         if path=='/characters.css':return self.file(E.ROOT/'static/characters.css')
+        if path=='/api/character-lab':
+            try:
+                query=parse_qs(urlsplit(self.path).query)
+                return self.reply(200,L.get(self.studio.args.character_data.expanduser(),query['trial'][0],query['pose'][0],getattr(self.studio,'project',None)))
+            except (ValueError,KeyError,TypeError,IndexError,OSError) as e:return self.reply(400,{'error':str(e)})
         if path=='/api/characters':
             return self.reply(200,C.catalog(self.studio.args.character_data.expanduser()))
         if path.startswith('/character-assets/'):
@@ -214,6 +221,7 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=32*1024*1024:raise ValueError('Invalid body length')
             b=json.loads(self.rfile.read(n));path=urlsplit(self.path).path
+            if path=='/api/character-lab':return self.reply(200,L.save(self.studio.args.character_data.expanduser(),b))
             if path=='/api/shots':self.studio.shots(b['shots'])
             elif path=='/api/staged':return self.reply(200,self.studio.reconcile(b['jobs']))
             elif path=='/api/run':self.studio.run()

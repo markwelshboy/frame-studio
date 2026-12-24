@@ -61,41 +61,79 @@ The browser viewport is local WebGL and needs neither a running Blender process 
 
   Replace the executable path with the actual one. SSH is distinct from the Comfy HTTP tunnel; HTTP cannot execute Blender. For a replacement pod, reconnect the tunnel and restart Frame Studio with the desired target, keeping the data directory. The worker streams the exact scene, script and manifest over SSH, uses a temporary directory, streams outputs back, and removes that directory on exit. It does not install software or modify the pod's Comfy directory.
 
-## Character inspection (local)
+## Character Lab (local)
 
-The **Characters** tab reads completed SAM 3D Body pilot trials, independent of the
-render queue and remote Blender/ComfyUI. Install the pinned Three.js browser
-dependency once from the repository root (Node.js / npm required for installation only):
+The **Character Lab** tab reads completed SAM 3D Body pilot trials, independent
+of the render queue and remote Blender/ComfyUI. Install the pinned Three.js
+dependency once from the repository root (Node.js / npm required only to install):
 
     npm ci --prefix character_pilot/viewer
 
-Restart Frame Studio after pulling the update, then open
-`http://localhost:8766/characters` (or click Characters). The existing app and
-its camera explorer do not need npm to run.
+Restart Frame Studio and open `http://localhost:8766/characters`. Existing
+users of the Characters viewer need no new dependency. The lab discovers trials
+containing `manifest.json` and `standing.glb`, `prone.glb`, and/or
+`poseography.glb` under `~/frame-studio-data/character-pilot`. Override with
+`--character-data /path/to/character-pilot` or
+`FRAME_STUDIO_CHARACTER_DATA_DIR`. References must be inside that root
+(including after resolving symlinks). No character assets are uploaded.
 
-By default the viewer discovers trial directories containing `manifest.json` and
-`standing.glb`, `prone.glb`, and/or `poseography.glb` under
-`~/frame-studio-data/character-pilot`. Override with
-`--character-data /path/to/character-pilot` or `FRAME_STUDIO_CHARACTER_DATA_DIR`.
-References listed in the manifest must also reside inside this configured root
-(including after resolving symlinks); files outside it are not served.
-The service indexes only the known trial files and those references. A Refresh
-button discovers new trials without restarting.
+### Align and inspect
 
-Select a pose, orbit/pan/zoom, or choose an orthographic axis view (glTF Y up:
-front looks along −Z, rear +Z; verify facial orientation visually).
-Toggle neutral solid/wireframe, mesh visibility, skeleton overlay and a metric
-floor grid. Compare the pose driver and character source photos in the right pane.
-The viewer samples the first animation clip at time zero and measures only
-skinned, evaluated geometry, not the rest pose or unrelated helper meshes.
-The known-height preview uses one factor derived from upright standing height
-for all poses; disable it to inspect raw glTF units. It does not modify source
-models or write calibration files. Confirm the standing orientation manually
-before saving the calibrated Blender outputs. No pod connection is required.
+* Select a pose and use Orbit, Front, Rear, Left, Right or Top. The named
+  orthographic views are glTF axes, not inferred anatomical directions.
+* **Align**: pitch X, yaw Y, roll Z in degrees; translation in centimetres.
+  Rotation is around the original posed mesh bounding-box centre, with Euler
+  order YXZ. The initial placement centres the body in X/Z, with its lowest
+  point on the grid. Global rotation/translation and joint offsets do not
+  modify the source file.
+* **Joints**: search by bone name/index or click a joint marker, then adjust
+  local XYZ rotation offsets in degrees. The deltas are applied to the
+  selected pose basis; descendant bones follow. Parent segment length and
+  height above the selected surface are displayed. This is direct FK editing,
+  not inverse kinematics, joint-limit enforcement or anatomical simulation.
+* **Reconstructed** samples the first clip at time zero. **GLB default** uses
+  initial node transforms before animation; do not assume this is a neutral
+  T/A pose. **Show source** compares the reconstruction at the same placement
+  and scale but without global/body joint rotation corrections. **Refs** shows
+  pose driver and character reference images.
+* Toggle **Floor** or **Table**, then **Snap to surface** to align the lowest
+  body vertex over the support. The table uses the imported `scene/room.json`
+  dimensions (V2.4: 2.10 × 0.85 m, top 0.78 m) with a simplified pad and face
+  aperture. It is in local lab coordinates (long axis Z, head +Z), not room
+  placement; the top height is adjustable. Clearance is the minimum
+  vertex-to-plane distance over the footprint excluding the aperture, not a
+  collision solver. Use transparent pad and orthographic views to inspect gaps
+  and intersections. No automatic tissue/cushion deformation.
 
-All dependencies are served from the local npm installation; character images
-and models are not uploaded. Generated files stay outside Git. Use only
-authorized local reference photographs.
+### Calibrate, save and export
+
+1. Inspect standing from the side and front. Correct overall tilt, then
+   neck/spine/knee alignment as needed. Keep raw dimensions visible if desired.
+2. Click **Calibrate corrected height** and confirm an upright stance. The
+   unscaled corrected vertical extent becomes the trial-wide height basis;
+   target height remains the manifest's measured value. This avoids using the
+   hunched pose as the only calibration reference. The previous original basis
+   remains available; **Load calibration posture** restores the alignment
+   used for calibration. Neither option asserts anatomically accurate bone
+   lengths.
+3. **Save revision** writes a new immutable JSON under
+   `<trial>/character_lab/revision-*.json`, with source GLB SHA-256, offsets,
+   support settings and the calibration basis at save time. Shared calibration
+   lives in `<trial>/character_lab/calibration.json`. Loading a revision uses
+   the current shared calibration and warns if it differs from the saved basis.
+   Revisions whose source GLB changed cannot be loaded. Save before switching
+   poses; unsaved edits are not automatically committed.
+4. Select prone and align it to the table with the same metric scale. Export
+   the currently edited pose via **Export GLB**. The browser creates a
+   neutral-material, skinned GLB with current transforms and no animation,
+   support pad, unrelated helpers or joint markers. No Blender installation is
+   needed; import the GLB into Blender for further work. GLB export uses the
+   current lab placement and scale, not the scene's table transform. It is not
+   yet inserted into camera/plate render jobs.
+
+Character input, revisions and generated assets stay outside Git. The browser
+dependency is served locally. The original GLBs, reference photos and manifest
+are never rewritten.
 
 ## Explore and queue
 
