@@ -1,0 +1,9 @@
+{
+  "name": "frame-studio-character-viewer",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Local WebGL character inspection for Frame Studio",
+  "dependencies": {
+    "three": "0.180.0"
+  }
+}

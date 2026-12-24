@@ -47,3 +47,10 @@ Thumbs.db
 *.tar
 *.tar.gz
 *.tmp
+
+# Locally installed character viewer dependency
+/character_pilot/viewer/node_modules/
+
+# Generated character geometry
+*.glb
+*.gltf

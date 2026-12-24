@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frame Studio · Character inspection</title>
+<link rel="stylesheet" href="/characters.css">
+<script type="importmap">{"imports":{"three":"/character-vendor/build/three.module.js","three/addons/":"/character-vendor/examples/jsm/"}}</script>
+</head>
+<body>
+<header class="topbar"><a class="brand" href="/"><span class="logo"></span>Frame Studio</a>
+<nav aria-label="Workspace"><a href="/">Camera explorer</a><a href="/#queue">Render queue</a><a class="active" href="/characters" aria-current="page">Characters</a></nav>
+<div class="local"><span></span> Local inspection</div></header>
+<div class="workspace">
+<aside class="library">
+  <div class="section"><div class="row"><h2>Character trials</h2><button class="iconbtn" id="refresh" title="Refresh trials" aria-label="Refresh trials">↻</button></div><div id="root" class="path"></div><div id="trialList" class="trial-list"></div><p id="catalogMessage" class="muted"></p></div>
+  <div class="section"><h2>Pose</h2><div id="poseList" class="pose-list"></div></div>
+  <div class="section"><h2>Scale</h2><label class="toggle"><input type="checkbox" id="metric" checked disabled><span>Calibrate to known height</span></label><p id="scaleNote" class="muted"></p></div>
+  <div class="section"><h2>Display</h2><div class="seg"><button id="solid" class="selected">Solid</button><button id="wire">Wireframe</button></div><label class="toggle"><input type="checkbox" id="mesh" checked> Body mesh</label><label class="toggle"><input type="checkbox" id="skeleton"> Skeleton overlay</label><label class="toggle"><input type="checkbox" id="grid" checked> Metric grid</label></div>
+</aside>
+<main class="main">
+  <div class="heading"><div><h1 id="title">Character inspection</h1><div id="subtitle" class="muted">Select a reconstruction trial.</div></div><span class="tag">First posed frame</span></div>
+  <div class="viewport">
+    <div class="toolbar"><div class="seg views" aria-label="Camera view"><button data-view="orbit" class="selected" title="Perspective orbit">Orbit</button><button data-view="front">Front</button><button data-view="back">Rear</button><button data-view="left">Left</button><button data-view="right">Right</button><button data-view="top">Top</button></div><button id="fit" title="Fit model to viewport">Fit view</button></div>
+    <div id="canvasHost" class="canvas"></div>
+    <div id="empty" class="viewer-message" role="status"><strong>Loading character trials…</strong><span></span></div>
+    <div class="view-foot"><span id="viewAxes">Y up · glTF axes</span><span>Drag to orbit · Right drag to pan · Scroll to zoom</span></div>
+  </div>
+  <div class="measurements">
+    <div><span>Width · X</span><strong id="dimX">—</strong></div>
+    <div><span>Vertical · Y</span><strong id="dimY">—</strong></div>
+    <div><span>Depth · Z</span><strong id="dimZ">—</strong></div>
+    <div><span>Uniform scale</span><strong id="scale">—</strong></div>
+    <div><span>Joints</span><strong id="joints">—</strong></div>
+  </div>
+  <p id="measurementNote" class="muted measurement-note">Dimensions are posed mesh bounding extents, not individual body measurements.</p>
+</main>
+<aside class="references">
+  <div class="section"><h2>Reference comparison</h2><div id="refName" class="muted"></div><button id="refOpen" class="photo" disabled title="Enlarge reference"><img id="refImage" alt="Selected reference photograph" hidden><span id="refEmpty">No reference selected</span></button><div id="refList" class="ref-list"></div><div id="refNote" class="muted"></div></div>
+  <div class="section"><h2>Trial details</h2><dl class="details"><dt>Known height</dt><dd id="height">—</dd><dt>Raw standing height</dt><dd id="rawHeight">—</dd><dt>Pose</dt><dd id="poseInfo">—</dd><dt>File size</dt><dd id="fileSize">—</dd></dl><p class="muted">Front and rear are glTF axis views; inspect the face to verify the actual orientation. No files are modified.</p></div>
+</aside>
+</div>
+<dialog id="photoDialog"><button id="closePhoto">Close ×</button><img id="largePhoto" alt="Enlarged reference photograph"></dialog>
+<script type="module">
+import('/character-viewer.js').catch(e=>{
+ const box=document.getElementById('empty');
+ box.hidden=false;
+ box.querySelector('strong').textContent='Character viewer could not start';
+ box.querySelector('span').textContent='Install the local dependency: npm ci --prefix character_pilot/viewer. Reload after installation. '+e.message;
+});
+</script>
+</body>
+</html>

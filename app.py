@@ -7,12 +7,14 @@ from urllib.parse import urlsplit, unquote
 import engine as E
 import project_data as P
 import vcp_target as V
+import character_viewer as C
 from zipfile import BadZipFile
 
 def parse(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8766)
     p.add_argument('--data',type=Path,default=P.default_data())
+    p.add_argument('--character-data',type=Path,default=C.default_root(),help='Local character pilot trial and reference root')
     p.add_argument('--import-project',type=Path,help='Import v0.1 ZIP or extracted project and exit')
     p.add_argument('--comfy-url',default=os.environ.get('FRAME_STUDIO_COMFY_URL','http://127.0.0.1:47960'))
     p.add_argument('--blender',default=os.environ.get('BLENDER','blender'))
@@ -176,6 +178,21 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed_host():return self.reply(403,{'error':'Untrusted HTTP Host'})
         path=urlsplit(self.path).path
         if path=='/':return self.file(E.ROOT/'static/index.html')
+        if path=='/characters':return self.file(E.ROOT/'static/characters.html')
+        if path=='/character-viewer.js':return self.file(E.ROOT/'static/character-viewer.js')
+        if path=='/characters.css':return self.file(E.ROOT/'static/characters.css')
+        if path=='/api/characters':
+            return self.reply(200,C.catalog(self.studio.args.character_data.expanduser()))
+        if path.startswith('/character-assets/'):
+            parts=unquote(path).split('/')
+            if len(parts)==4:
+                p=C.asset(self.studio.args.character_data.expanduser(),parts[2],parts[3])
+                if p:return self.file(p)
+            return self.reply(404,{'error':'Character asset not found'})
+        if path.startswith('/character-vendor/'):
+            p=C.vendor_file(unquote(path[len('/character-vendor/'):]))
+            if p:return self.file(p)
+            return self.reply(404,{'error':'Install the local character viewer dependency via npm ci'})
         if path=='/api/project':return self.reply(200,self.studio.browser_assets)
         if path=='/api/state':return self.reply(200,self.studio.snapshot())
         if path=='/api/health':
@@ -227,3 +244,4 @@ def main():
     except KeyboardInterrupt:pass
     finally:server.server_close()
 if __name__=='__main__':main()
+

@@ -61,6 +61,42 @@ The browser viewport is local WebGL and needs neither a running Blender process 
 
   Replace the executable path with the actual one. SSH is distinct from the Comfy HTTP tunnel; HTTP cannot execute Blender. For a replacement pod, reconnect the tunnel and restart Frame Studio with the desired target, keeping the data directory. The worker streams the exact scene, script and manifest over SSH, uses a temporary directory, streams outputs back, and removes that directory on exit. It does not install software or modify the pod's Comfy directory.
 
+## Character inspection (local)
+
+The **Characters** tab reads completed SAM 3D Body pilot trials, independent of the
+render queue and remote Blender/ComfyUI. Install the pinned Three.js browser
+dependency once from the repository root (Node.js / npm required for installation only):
+
+    npm ci --prefix character_pilot/viewer
+
+Restart Frame Studio after pulling the update, then open
+`http://localhost:8766/characters` (or click Characters). The existing app and
+its camera explorer do not need npm to run.
+
+By default the viewer discovers trial directories containing `manifest.json` and
+`standing.glb`, `prone.glb`, and/or `poseography.glb` under
+`~/frame-studio-data/character-pilot`. Override with
+`--character-data /path/to/character-pilot` or `FRAME_STUDIO_CHARACTER_DATA_DIR`.
+References listed in the manifest must also reside inside this configured root
+(including after resolving symlinks); files outside it are not served.
+The service indexes only the known trial files and those references. A Refresh
+button discovers new trials without restarting.
+
+Select a pose, orbit/pan/zoom, or choose an orthographic axis view (glTF Y up:
+front looks along −Z, rear +Z; verify facial orientation visually).
+Toggle neutral solid/wireframe, mesh visibility, skeleton overlay and a metric
+floor grid. Compare the pose driver and character source photos in the right pane.
+The viewer samples the first animation clip at time zero and measures only
+skinned, evaluated geometry, not the rest pose or unrelated helper meshes.
+The known-height preview uses one factor derived from upright standing height
+for all poses; disable it to inspect raw glTF units. It does not modify source
+models or write calibration files. Confirm the standing orientation manually
+before saving the calibrated Blender outputs. No pod connection is required.
+
+All dependencies are served from the local npm installation; character images
+and models are not uploaded. Generated files stay outside Git. Use only
+authorized local reference photographs.
+
 ## Explore and queue
 
 * Drag with pan/tilt, roll, truck/boom, dolly, or arc/orbit. Click the plan to choose a pivot or use the table/bath/arch presets. Clamp is room bounds only, not collision detection. Shift-scroll changes lens; scroll dollies. Numerical controls are available.
@@ -112,3 +148,4 @@ The app binds to loopback and has no multi-user authentication. Do not expose pu
     .venv/bin/python -m unittest discover -s tests -v
 
 Camera calibration, exact-ratio sizing, state/restart behavior, upload/submit/download graph construction and v0.1 project migration are tested using synthetic local fixtures and a mock ComfyUI API. Earlier development exercised a real CPU Blender non-square render. The inline UI regression checks can be run with `node tests/test_ui.js` (Node.js, no browser or private project assets required). They exercise resolution changes, completed-row promotion availability, the saved-image viewer and render-version selection. A real high-resolution Qwen render on the pod remains the integration acceptance test.
+
