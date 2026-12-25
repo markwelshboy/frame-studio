@@ -23,13 +23,13 @@ export function measure(model, support=null, dimensions=null){
   if(!model.group)model.root.updateMatrixWorld(true);
   const bounds=new THREE.Box3(),v=new THREE.Vector3();
   let min=Infinity,count=0,below=0;
-  const table=support?.mode==='table', floor=support?.mode==='floor',
+  const table=['table','bed','chair'].includes(support?.mode), floor=support?.mode==='floor',
     top=table?support.height_m:0, w=dimensions?.width_m/2,l=dimensions?.length_m/2,
     head=l-dimensions?.head_section_m/2, hx=dimensions?.aperture_width_m/2,hz=dimensions?.aperture_length_m/2;
   for(const mesh of model.skins){
     for(let i=0;i<mesh.geometry.attributes.position.count;i++){
       mesh.getVertexPosition(i,v);v.applyMatrix4(mesh.matrixWorld);bounds.expandByPoint(v);
-      if(floor||(table&&Math.abs(v.x)<=w&&Math.abs(v.z)<=l&&((v.x/hx)**2+((v.z-head)/hz)**2>=1))){
+      if(floor||(table&&Math.abs(v.x)<=w&&Math.abs(v.z)<=l&&(support.mode!=='table'||((v.x/hx)**2+((v.z-head)/hz)**2>=1)))){
         const gap=v.y-top;
         min=Math.min(min,gap);count++;if(gap<-.001)below++;
       }
@@ -60,8 +60,8 @@ export function createTable(d){
   const shape=new THREE.Shape();
   shape.moveTo(-w,-l);shape.lineTo(w,-l);shape.lineTo(w,l);shape.lineTo(-w,l);shape.closePath();
   const hole=new THREE.Path();
-  hole.absellipse(0,l-d.head_section_m/2,d.aperture_width_m/2,d.aperture_length_m/2,0,Math.PI*2,true);
-  shape.holes.push(hole);
+  if(d.aperture_width_m>0)hole.absellipse(0,l-d.head_section_m/2,d.aperture_width_m/2,d.aperture_length_m/2,0,Math.PI*2,true);
+  if(d.aperture_width_m>0)shape.holes.push(hole);
   const geometry=new THREE.ExtrudeGeometry(shape,{depth:d.thickness_m,bevelEnabled:false,curveSegments:40});
   // Extrusion extends downward from top (positive local Z -> negative world Y).
   geometry.rotateX(Math.PI/2);
@@ -71,10 +71,10 @@ export function createTable(d){
   const lineMat=new THREE.LineBasicMaterial({color:0xbdd7d7,transparent:true,opacity:.8});
   function line(points){const g=new THREE.BufferGeometry().setFromPoints(points.map(([x,z])=>new THREE.Vector3(x,.002,z)));group.add(new THREE.Line(g,lineMat));}
   line([[-w,-l],[w,-l],[w,l],[-w,l],[-w,-l]]);
-  line([[-w,l-d.head_section_m],[w,l-d.head_section_m]]);
+  if(d.aperture_width_m>0)line([[-w,l-d.head_section_m],[w,l-d.head_section_m]]);
   const oval=[];
   for(let i=0;i<=64;i++){let a=i*Math.PI/32;oval.push([Math.cos(a)*d.aperture_width_m/2,l-d.head_section_m/2+Math.sin(a)*d.aperture_length_m/2]);}
-  line(oval);
+  if(d.aperture_width_m>0)line(oval);
   group.userData.pad=pad;
   return group;
 }

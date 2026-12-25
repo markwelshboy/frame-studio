@@ -13,6 +13,53 @@ import character_viewer as C
 
 REVISION_ID = re.compile(r"[0-9a-f]{32}")
 SCHEMA = 1
+RIG_ROLES = {"hip", "chest", "neck", "head"} | {s+"_"+p for s in ("left","right") for p in ("shoulder","elbow","hand","thigh","knee","foot")}
+PIN_ROLES = {s+"_"+p for s in ("left","right") for p in ("hand","foot")}
+
+def validate_preset(p):
+    if not isinstance(p, dict) or not isinstance(p.get("name"), str) or not 1 <= len(p["name"].strip()) <= 100:
+        raise ValueError("Invalid pose name")
+    bones = p.get("bones")
+    if not isinstance(bones, dict) or not bones or any(k not in RIG_ROLES for k in bones):
+        raise ValueError("Invalid pose bones")
+    result = {}
+    for k, v in bones.items():
+        if not isinstance(v, dict) or not isinstance(v.get("name"), str) or len(v["name"]) > 200 or not isinstance(v.get("q"), list) or len(v["q"]) != 4:
+            raise ValueError("Invalid pose bone")
+        q = [num(x, -1.000001, 1.000001) for x in v["q"]]
+        if not .999 <= sum(x*x for x in q) <= 1.001:
+            raise ValueError("Invalid pose quaternion")
+        result[k] = {"name": v["name"], "q": q}
+    out = {"name": p["name"].strip(), "bones": result, "orientation": vector(p.get("orientation",[0,0,0]), -180, 180)}
+    if p.get("frame") is not None:
+        q = p["frame"]
+        if not isinstance(q, list) or len(q) != 4:
+            raise ValueError("Invalid pose frame")
+        q = [num(x, -1.000001, 1.000001) for x in q]
+        if not .999 <= sum(x*x for x in q) <= 1.001:
+            raise ValueError("Invalid pose frame")
+        out["frame"] = q
+    return out
+
+def preset_dir(root):
+    d = root.resolve() / "pose-library"
+    if d.is_symlink() or (d.exists() and not d.is_dir()):
+        raise ValueError("Invalid pose library directory")
+    return d
+
+def list_presets(root):
+    rows = []
+    for path in preset_dir(root).glob("pose-*.json"):
+        p = read_json(path)
+        if not p:
+            continue
+        try:
+            v = validate_preset(p)
+            rows.append({**v, "id": path.stem[5:]})
+        except ValueError:
+            continue
+    return sorted(rows, key=lambda row: row["name"].lower())
+
 DEFAULT_TABLE = {"length_m": 2.10, "width_m": .85, "height_m": .78,
                  "thickness_m": .215, "head_section_m": .36,
                  "aperture_length_m": .21, "aperture_width_m": .142}
@@ -115,17 +162,28 @@ def validate_state(s):
             raise ValueError("Invalid joint index")
         joints[k] = vector(v, -180, 180)
     support = s.get("support")
-    if not isinstance(support, dict) or support.get("mode") not in ("none", "floor", "table"):
+    if not isinstance(support, dict) or support.get("mode") not in ("none", "floor", "table", "bed", "chair"):
         raise ValueError("Invalid support")
     for key in ("metric", "xray"):
         if type(s.get(key) if key == "metric" else support.get(key)) is not bool:
             raise ValueError("Invalid display flag")
-    return {"pose_base": s["pose_base"],
+    result = {"pose_base": s["pose_base"],
             "rotation_deg": vector(s.get("rotation_deg"), -180, 180),
             "translation_m": vector(s.get("translation_m"), -5, 5),
             "metric": s["metric"], "joints": joints,
             "support": {"mode": support["mode"], "height_m": num(support.get("height_m"), .1, 2),
                         "xray": support["xray"]}}
+    if "rig" in s:
+        rig = s["rig"]
+        if not isinstance(rig, dict) or len(rig) > 16 or any(k not in RIG_ROLES or type(v) is not int or not 0 <= v <= 4095 for k, v in rig.items()) or len(set(rig.values())) != len(rig):
+            raise ValueError("Invalid semantic rig mapping")
+        result["rig"] = rig
+    if "pins" in s:
+        pins = s["pins"]
+        if not isinstance(pins, dict) or any(k not in PIN_ROLES for k in pins):
+            raise ValueError("Invalid pins")
+        result["pins"] = {k: vector(v, -10, 10) for k, v in pins.items()}
+    return result
 
 
 def get(root, trial, pose, project=None):
@@ -158,7 +216,7 @@ def get(root, trial, pose, project=None):
     revisions.sort(key=lambda r: str(r.get("created", "")), reverse=True)
     return {"source_sha256": source, "standing_sha256": stand_sha,
             "calibration": calibration, "revisions": revisions,
-            "table": table_dimensions(project)}
+            "table": table_dimensions(project), "presets": list_presets(root)}
 
 
 def save(root, b):
@@ -170,6 +228,11 @@ def save(root, b):
     action = b["action"]
     state = validate_state(b["state"])
     now = datetime.now(timezone.utc).isoformat()
+    if action == "preset":
+        p = validate_preset(b["preset"])
+        p["id"] = uuid.uuid4().hex
+        atomic(preset_dir(root) / ("pose-" + p["id"] + ".json"), p)
+        return {"preset": p}
     if action == "revision":
         label = b.get("name", "")
         if not isinstance(label, str):

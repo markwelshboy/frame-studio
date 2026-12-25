@@ -4,11 +4,13 @@ import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {clone as cloneRig} from 'three/addons/utils/SkeletonUtils.js';
 import {copy,freshState,snapshot,measure,applyPose,createTable} from '/character-lab.js';
+import * as R from '/character-rig.js';
 
 const $=id=>document.getElementById(id);
 let catalogData,trial,pose,model,standingBounds,selection=0,selectedReference=null;
 let view='orbit',camera,controls,orthoHalf=1,helper,markers,table,labData,state,activeJoint=-1;
-let activePanel='align',showingSource=false,dirty=false,loadedRevision=null,saving=false;
+let activePanel='pose',showingSource=false,dirty=false,loadedRevision=null,saving=false;
+let history=[],future=[],bodyMarkers,drag=null;
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x181d25);
 const renderer=new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
@@ -52,6 +54,7 @@ function dispose(root){
   geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());textures.forEach(t=>t.dispose());
 }
 function removeModel(){
+  if(bodyMarkers){scene.remove(bodyMarkers);dispose(bodyMarkers);bodyMarkers=null}
   if(helper){scene.remove(helper);dispose(helper);helper=null}
   if(markers){scene.remove(markers);dispose(markers);markers=null}
   if(table){scene.remove(table);dispose(table);table=null}
@@ -95,11 +98,13 @@ function showDisplay(){
   if(model)model.skins.forEach(m=>{m.visible=$('mesh').checked;for(const mat of [].concat(m.material)){mat.wireframe=$('wire').classList.contains('selected');mat.needsUpdate=true}});
   if(helper)helper.visible=$('skeleton').checked||activePanel==='joint';
   if(markers)markers.visible=activePanel==='joint'&&!showingSource;
+  if(bodyMarkers)bodyMarkers.visible=activePanel==='pose'&&!showingSource;
   grid.visible=$('grid').checked;render();
 }
 function updateMarkers(){
   if(!model||!markers)return;
   model.group.updateMatrixWorld(true);
+  if(bodyMarkers)for(const m of bodyMarkers.children){const b=R.boneFor(model,m.userData.role);m.visible=!!b;if(b){b.getWorldPosition(m.position);m.material.color.set(state.pins?.[m.userData.role]?0xf0be75:m.userData.role===$('bodyControl').value?0xa6f5de:0x55cdb5)}}
   for(const m of markers.children){
     const bone=model.bones[m.userData.index];
     bone.getWorldPosition(m.position);
@@ -113,7 +118,7 @@ function updateJointInfo(){
   if(b){
     const pos=b.getWorldPosition(new THREE.Vector3());
     const len=b.parent?.isBone?pos.distanceTo(b.parent.getWorldPosition(new THREE.Vector3())):null;
-    const gap=state.support.mode==='none'?null:pos.y-(state.support.mode==='table'?state.support.height_m:0);
+    const gap=state.support.mode==='none'?null:pos.y-(state.support.mode==='floor'?0:state.support.height_m);
     $('jointInfo').textContent=(len===null?'Root / helper joint':'Parent segment: '+cm(len))+(gap===null?'':' · Height above surface: '+cm(gap));
   }else $('jointInfo').textContent='Select a joint to see its parent segment length.';
   $('jointCount').textContent=model?model.bones.length+' joints · '+Object.keys(state.joints).length+' edited':'—';
@@ -135,9 +140,16 @@ function updateMeasurement(){
     'Lowest body vertex '+cm(Math.max(c,0))+' above the surface. Flat-plane check; no soft-body physics.';
   updateJointInfo();
 }
+function supportDimensions(){
+  if(state.support.mode==='bed')return {...labData.table,length_m:2,width_m:1.5,thickness_m:.25,aperture_width_m:0,head_section_m:0};
+  if(state.support.mode==='chair')return {...labData.table,length_m:.5,width_m:.5,thickness_m:.1,aperture_width_m:0,head_section_m:0};
+  return labData.table;
+}
 function setTable(){
-  if(!table||!state)return;
-  table.visible=state.support.mode==='table';
+  if(!state)return;
+  const mode=state.support.mode;
+  if(!table||table.userData.mode!==mode){if(table){scene.remove(table);dispose(table)}table=createTable(supportDimensions());table.userData.mode=mode;scene.add(table)}
+  table.visible=['table','chair','bed'].includes(mode);
   table.position.y=state.support.height_m;
   table.userData.pad.material.opacity=state.support.xray?.22:.92;
   table.userData.pad.material.depthWrite=!state.support.xray;
@@ -147,8 +159,8 @@ function apply({fit=false}={}){
   const shown=showingSource?sourceState():state;
   applyPose(model,shown,factor(shown.metric));
   setTable();
-  model.current=measure(model,state.support,labData.table);
-  updateMarkers();updateMeasurement();showDisplay();
+  if(!drag){model.current=measure(model,state.support,supportDimensions());updateMeasurement()}
+  updateMarkers();showDisplay();
   if(fit)setView(view);else render();
 }
 function setView(mode){
@@ -158,7 +170,7 @@ function setView(mode){
   controls?.dispose();
   const bounds=model.current.bounds.clone();
   if(table?.visible){
-    const d=labData.table,h=state.support.height_m;
+    const d=supportDimensions(),h=state.support.height_m;
     bounds.expandByPoint(new THREE.Vector3(-d.width_m/2,h-d.thickness_m,-d.length_m/2));
     bounds.expandByPoint(new THREE.Vector3(d.width_m/2,h,d.length_m/2));
   }
@@ -237,8 +249,8 @@ function setJoint(i){
 function panel(name){
   activePanel=name;
   document.querySelectorAll('[data-panel]').forEach(b=>b.classList.toggle('selected',b.dataset.panel===name));
-  for(const p of ['align','joint','refs'])$('panel-'+p).hidden=p!==name;
-  $('viewHelp').textContent=name==='joint'?'Click a joint · Drag to orbit · Scroll to zoom':'Drag to orbit · Right drag to pan · Scroll to zoom';
+  for(const p of ['pose','align','joint','refs'])$('panel-'+p).hidden=p!==name;
+  $('viewHelp').textContent=name==='pose'?'Drag a control point · Empty space orbits':name==='joint'?'Click a joint · Drag to orbit · Scroll to zoom':'Drag to orbit · Right drag to pan · Scroll to zoom';
   showDisplay();
 }
 document.querySelectorAll('[data-panel]').forEach(b=>b.onclick=()=>panel(b.dataset.panel));
@@ -255,8 +267,8 @@ function fieldset(container,labels,step,min,max,onchange){
     });l.append(n);$(container).append(l);result.push(n);
   }return result;
 }
-const rotationInputs=fieldset('rotationFields',['Pitch · X','Yaw · Y','Roll · Z'],5,-180,180,(i,v)=>edit(()=>state.rotation_deg[i]=v));
-const translationInputs=fieldset('translationFields',['X · lateral','Y · vertical','Z · length'],1,-500,500,(i,v)=>edit(()=>state.translation_m[i]=v/100));
+const rotationInputs=fieldset('rotationFields',['Pitch · X','Yaw · Y','Roll · Z'],5,-180,180,(i,v)=>edit(()=>{state.rotation_deg[i]=v;state.pins={}}));
+const translationInputs=fieldset('translationFields',['X · lateral','Y · vertical','Z · length'],1,-500,500,(i,v)=>edit(()=>{state.translation_m[i]=v/100;state.pins={}}));
 const jointInputs=fieldset('jointFields',['Local X','Local Y','Local Z'],5,-180,180,(i,v)=>edit(()=>{
   if(activeJoint<0)return;
   const a=state.joints[activeJoint]||[0,0,0];a[i]=v;
@@ -273,35 +285,39 @@ function syncControls(){
   $('snap').disabled=!editable||state?.support.mode==='none';
   $('resetJoint').disabled=!editable||activeJoint<0;
   document.querySelectorAll('[data-support]').forEach(b=>{b.disabled=!editable;b.classList.toggle('selected',b.dataset.support===state?.support.mode)});
-  if(!state)return;
+  if(!state){syncBody();return}
   $('metric').checked=state.metric;
   rotationInputs.forEach((n,i)=>{n.disabled=!editable;n.value=rounded(state.rotation_deg[i],3)});
   translationInputs.forEach((n,i)=>{n.disabled=!editable;n.value=rounded(state.translation_m[i]*100,3)});
   jointInputs.forEach((n,i)=>{n.disabled=!editable||activeJoint<0;n.value=state.joints[activeJoint]?.[i]??0});
-  $('tableControls').hidden=state.support.mode!=='table';
+  $('tableControls').hidden=!['table','bed','chair'].includes(state.support.mode);
+  $('placeAnchor').disabled=!editable||state.support.mode==='none'||!state.metric||!basis();
+  $('tableSize').textContent=labData?cm(supportDimensions().length_m)+' × '+cm(supportDimensions().width_m):'';
+  $('tableSource').textContent=state.support.mode==='table'?labData?.table.source+' · Head at +Z.':'Generic local support proxy; not a scene object.';
+  syncBody();
   $('supportHeight').value=rounded(state.support.height_m*100,3);$('xray').checked=state.support.xray;
   $('baseSource').classList.toggle('selected',state.pose_base==='source');
   $('baseDefault').classList.toggle('selected',state.pose_base==='default');
 }
 function edit(fn,{fit=false}={}){
   if(!model||showingSource||saving)return;
-  fn();setDirty(true);syncControls();refreshJointList();apply({fit});
+  remember();fn();setDirty(true);syncControls();refreshJointList();apply({fit});
 }
-$('pitchMinus').onclick=()=>edit(()=>state.rotation_deg[0]=clamp(state.rotation_deg[0]-5,-180,180));
-$('pitchPlus').onclick=()=>edit(()=>state.rotation_deg[0]=clamp(state.rotation_deg[0]+5,-180,180));
-$('resetAlignment').onclick=()=>edit(()=>{state.rotation_deg=[0,0,0];state.translation_m=[0,0,0]},{fit:true});
-$('resetAll').onclick=()=>{if(!model||!canLeave())return;showingSource=false;state=freshState(labData.table.height_m);loadedRevision=null;setDirty(false);refreshRevisions();syncControls();refreshJointList();apply({fit:true});message('Restored original pose.')};
-$('baseSource').onclick=()=>edit(()=>state.pose_base='source',{fit:true});
-$('baseDefault').onclick=()=>edit(()=>state.pose_base='default',{fit:true});
-$('metric').onchange=()=>edit(()=>state.metric=$('metric').checked,{fit:true});
-document.querySelectorAll('[data-support]').forEach(b=>b.onclick=()=>edit(()=>state.support.mode=b.dataset.support,{fit:true}));
+$('pitchMinus').onclick=()=>edit(()=>{state.rotation_deg[0]=clamp(state.rotation_deg[0]-5,-180,180);state.pins={}});
+$('pitchPlus').onclick=()=>edit(()=>{state.rotation_deg[0]=clamp(state.rotation_deg[0]+5,-180,180);state.pins={}});
+$('resetAlignment').onclick=()=>edit(()=>{state.rotation_deg=[0,0,0];state.translation_m=[0,0,0];state.pins={}},{fit:true});
+$('resetAll').onclick=()=>{if(!model||!canLeave())return;showingSource=false;state=freshState(labData.table.height_m);state.rig={...model.rig};state.pins={};history=[];future=[];loadedRevision=null;setDirty(false);refreshRevisions();syncControls();refreshJointList();apply({fit:true});message('Restored original pose.')};
+$('baseSource').onclick=()=>edit(()=>{state.pose_base='source';state.pins={}},{fit:true});
+$('baseDefault').onclick=()=>edit(()=>{state.pose_base='default';state.pins={}},{fit:true});
+$('metric').onchange=()=>edit(()=>{state.metric=$('metric').checked;state.pins={}},{fit:true});
+document.querySelectorAll('[data-support]').forEach(b=>b.onclick=()=>edit(()=>{state.support.mode=b.dataset.support;state.support.height_m=({table:labData.table.height_m,bed:.55,chair:.45,floor:.1,none:labData.table.height_m})[b.dataset.support];state.pins={}},{fit:true}));
 $('supportHeight').onchange=()=>{const v=$('supportHeight').valueAsNumber;if(Number.isFinite(v))edit(()=>state.support.height_m=clamp(v/100,.1,2));else syncControls()};
 $('xray').onchange=()=>edit(()=>state.support.xray=$('xray').checked);
 $('snap').onclick=()=>{
   if(!model||model.current.gap===null){message('No body vertices over the selected support.',true);return}
   const y=state.translation_m[1]-model.current.gap;
   if(Math.abs(y)>5){message('Snap would exceed the placement range.',true);return}
-  edit(()=>state.translation_m[1]=rounded(y,6),{fit:true});message('Lowest vertex over support aligned. Inspect the torso, limbs and face opening for remaining gaps.');
+  edit(()=>{state.translation_m[1]=rounded(y,6);state.pins={}},{fit:true});message('Lowest vertex over support aligned. Inspect the torso, limbs and face opening for remaining gaps.');
 };
 $('jointSearch').oninput=refreshJointList;
 $('jointSelect').onchange=()=>setJoint($('jointSelect').value===''?-1:Number($('jointSelect').value));
@@ -333,7 +349,7 @@ function refreshRevisions(){
 function loadRevision(r){
   if(!model||!canLeave()||r.stale)return;
   if(Object.keys(r.state.joints).some(i=>!model.bones[Number(i)])){message('Revision does not match this rig.',true);return}
-  state=copy(r.state);showingSource=false;loadedRevision=r.id;setDirty(false);syncControls();refreshJointList();refreshRevisions();apply({fit:true});
+  state=copy(r.state);model.rig=state.rig??R.detectRig(model.bones);history=[];future=[];refreshMapping();showingSource=false;loadedRevision=r.id;setDirty(false);syncControls();refreshJointList();refreshRevisions();apply({fit:true});
   message(r.scale_basis_m!==basis()?'Loaded revision using the current trial calibration; original scale basis was '+cm(r.scale_basis_m)+'.':'Loaded '+r.name+'.');
 }
 async function saveOperation(fn){
@@ -364,7 +380,7 @@ $('loadCalibrationPose').onclick=()=>{
   if(!model||!labData?.calibration||pose.id!=='standing'||!canLeave())return;
   const saved=copy(labData.calibration.state);
   if(!saved||Object.keys(saved.joints||{}).some(i=>!model.bones[Number(i)])){message('Calibration posture does not match this rig.',true);return}
-  state=saved;state.metric=true;loadedRevision=null;setDirty(true);syncControls();refreshJointList();refreshRevisions();apply({fit:true});
+  state=saved;model.rig=state.rig??R.detectRig(model.bones);refreshMapping();state.metric=true;loadedRevision=null;setDirty(true);syncControls();refreshJointList();refreshRevisions();apply({fit:true});
   message('Loaded the standing posture used for shared calibration.');
 };
 $('resetCalibration').onclick=()=>{
@@ -392,7 +408,7 @@ $('exportGLB').onclick=()=>saveOperation(async()=>{
 });
 async function choosePose(p){
   pose=p;const token=++selection,activeTrial=trial;
-  state=null;labData=null;loadedRevision=null;showingSource=false;activeJoint=-1;setDirty(false);
+  state=null;labData=null;history=[];future=[];loadedRevision=null;showingSource=false;activeJoint=-1;setDirty(false);
   refreshLists();references();removeModel();syncControls();refreshRevisions();message();
   $('title').textContent=trial.id+' · '+caps(p.id);$('subtitle').textContent='Loading posed body geometry…';
   $('poseInfo').textContent=caps(p.id);$('fileSize').textContent=(p.bytes/1048576).toFixed(1)+' MB';
@@ -418,7 +434,10 @@ async function choosePose(p){
     const group=new THREE.Group(),anchor=new THREE.Group();group.add(anchor);anchor.add(data.root);scene.add(group);
     const material=new THREE.MeshStandardMaterial({color:0xb6b8bd,roughness:.86,metalness:0,side:THREE.DoubleSide});
     for(const m of data.skins){for(const mat of [].concat(m.material))mat.dispose();m.material=material}
-    model={...data,group,anchor};labData=lab;state=freshState(lab.table.height_m);
+    model={...data,group,anchor};labData=lab;state=freshState(lab.table.height_m);model.rig=R.detectRig(model.bones);state.rig={...model.rig};state.pins={};
+    bodyMarkers=new THREE.Group();const bg=new THREE.SphereGeometry(.019,14,10);
+    R.roles.forEach(role=>{const m=new THREE.Mesh(bg,new THREE.MeshBasicMaterial({color:0x55cdb5,depthTest:false,depthWrite:false}));m.userData.role=role;m.renderOrder=23;bodyMarkers.add(m)});
+    scene.add(bodyMarkers);refreshMapping();refreshPresets();
     helper=new THREE.SkeletonHelper(group);helper.material.color.set(0x80e5bc);helper.material.depthTest=false;helper.material.depthWrite=false;helper.renderOrder=20;helper.frustumCulled=false;scene.add(helper);
     markers=new THREE.Group();const geo=new THREE.SphereGeometry(.012,10,8);
     model.bones.forEach((b,i)=>{const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x64c8b5,depthTest:false,depthWrite:false}));m.renderOrder=21;m.userData.index=i;markers.add(m)});
@@ -449,4 +468,106 @@ for(const id of ['mesh','skeleton','grid'])$(id).onchange=showDisplay;
 for(const id of ['wire','solid'])$(id).onclick=()=>{$('wire').classList.toggle('selected',id==='wire');$('solid').classList.toggle('selected',id==='solid');showDisplay()};
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));
 $('fit').onclick=()=>setView(view);
+// Semantic posing and local pose library.
+function remember(){history.push(copy(state));if(history.length>50)history.shift();future=[]}
+function restoreEdit(s){state=s;model.rig=state.rig??R.detectRig(model.bones);refreshMapping();syncControls();refreshJointList();setDirty(true);apply()}
+$('undo').onclick=()=>{if(!history.length||!model)return;future.push(copy(state));restoreEdit(history.pop())};
+$('redo').onclick=()=>{if(!future.length||!model)return;history.push(copy(state));restoreEdit(future.pop())};
+function refreshMapping(){
+  if(!model)return;const fields=[];
+  for(const role of R.roles){const l=document.createElement('label');l.textContent=R.label(role);const sel=document.createElement('select');sel.setAttribute('aria-label',R.label(role));
+    const empty=new Option('Unmapped','');sel.add(empty);model.bones.forEach((b,i)=>sel.add(new Option(boneLabel(i),String(i))));
+    sel.value=model.rig[role]??'';sel.onchange=()=>edit(()=>{const m={...model.rig};if(sel.value==='')delete m[role];else{const i=Number(sel.value);for(const k of Object.keys(m))if(m[k]===i)delete m[k];m[role]=i}model.rig=m;state.rig={...m};state.pins={};refreshMapping()});l.append(sel);fields.push(l)}
+  $('rigMapping').replaceChildren(...fields);
+  const prev=$('bodyControl').value;$('bodyControl').replaceChildren(...R.roles.filter(k=>R.boneFor(model,k)).map(k=>new Option(R.label(k),k)));
+  if(R.boneFor(model,prev))$('bodyControl').value=prev;else if(R.boneFor(model,'left_hand'))$('bodyControl').value='left_hand';
+}
+$('autoMap').onclick=()=>edit(()=>{model.rig=R.detectRig(model.bones);state.rig={...model.rig};state.pins={};refreshMapping()});
+function syncBody(){
+  const ready=!!model&&!showingSource&&!saving,role=$('bodyControl').value,has=ready&&!!R.boneFor(model,role);
+  $('rigStatus').textContent=model?Object.keys(model.rig).length+' / '+R.roles.length+' anatomical controls mapped · verify once':'No character loaded';
+  $('bodyControl').disabled=!ready;$('undo').disabled=!ready||!history.length;$('redo').disabled=!ready||!future.length;
+  $('autoMap').disabled=!ready;$('importPresets').disabled=!ready;$('exportPresets').disabled=!ready;$('savePreset').disabled=!ready||!Object.keys(model.rig).length;
+  $('copyMirror').disabled=!has||!R.chainFor(model,role)||!R.chainFor(model,R.counterpart(role)??'');
+  $('pinControl').disabled=!has||!R.chainFor(model,role);$('clearPins').disabled=!ready||!Object.keys(state?.pins??{}).length;
+  $('pinControl').textContent=state?.pins?.[role]?'Unpin':'Pin control';
+  $('pinNote').textContent=Object.keys(state?.pins??{}).map(R.label).join(', ')||'No pinned hands or feet';
+  for(const b of $('bodyMoves').children)b.disabled=!has||(!R.chainFor(model,role)&&!/(elbow|knee|hip)/.test(role))||!!state?.pins?.[role];
+  for(const b of $('bodyRotations').children)b.disabled=!has;
+  for(const s of $('rigMapping').querySelectorAll('select'))s.disabled=!ready;
+  for(const b of $('presetList').querySelectorAll('button'))b.disabled=!ready;
+}
+function satisfyPins(skip=null){
+  for(const [key,p] of Object.entries(state.pins??{})){if(key===skip)continue;const c=R.chainFor(model,key);if(c)R.solveLimb(c,new THREE.Vector3(...p))}
+}
+function commitRig(){R.recordOffsets(model,state);state.rig={...model.rig};setDirty(true);if(drag){updateMarkers();render();return}syncControls();refreshJointList();apply()}
+function moveBody(role,target,mirror=$('mirror').checked){
+  const b=R.boneFor(model,role);if(!b||state.pins?.[role])return;
+  let chain=R.chainFor(model,role);
+  if(chain)R.solveLimb(chain,target);
+  else if(/elbow|knee/.test(role)){
+    const end=role.replace('elbow','hand').replace('knee','foot');chain=R.chainFor(model,end);
+    if(chain)R.solveLimb(chain,R.pos(chain[2]),target);
+  }else if(role==='hip'){
+    const delta=target.clone().sub(R.pos(b));state.translation_m=state.translation_m.map((x,i)=>clamp(x+delta.getComponent(i),-5,5));model.group.position.add(delta);model.group.updateMatrixWorld(true);
+  }
+  const other=R.counterpart(role),m=mirror&&other?R.mirrorPoint(model,target):null;
+  if(m&&!state.pins?.[other]){
+    const oc=R.chainFor(model,other);if(oc)R.solveLimb(oc,m,chain?R.mirrorPoint(model,R.pos(chain[1])):null);
+    else if(/elbow|knee/.test(other)){const cc=R.chainFor(model,other.replace('elbow','hand').replace('knee','foot'));if(cc)R.solveLimb(cc,R.pos(cc[2]),m)}
+  }
+  satisfyPins(role);commitRig();
+}
+$('bodyControl').onchange=()=>{syncBody();updateMarkers();render()};
+for(const [axis,sign,name] of [['x',1,'Left'],['x',-1,'Right'],['y',1,'Headwards'],['y',-1,'Footwards'],['z',1,'Forward'],['z',-1,'Back']]){
+  $('bodyMoves').append(button(name,null,false,()=>{const role=$('bodyControl').value,b=R.boneFor(model,role),f=R.bodyFrame(model);if(!b||!f)return;remember();moveBody(role,R.pos(b).addScaledVector(f[axis],sign*clamp(Number($('bodyStep').value)||5,1,30)/100))}));
+}
+for(const [axis,sign,name] of [['x',1,'Bend +'],['x',-1,'Bend −'],['y',1,'Twist +'],['y',-1,'Twist −'],['z',1,'Out +'],['z',-1,'Out −']]){
+  $('bodyRotations').append(button(name,null,false,()=>{const role=$('bodyControl').value,b=R.boneFor(model,role),f=R.bodyFrame(model);if(!b||!f)return;remember();R.rotateWorld(b,new THREE.Quaternion().setFromAxisAngle(f[axis],sign*Math.PI/36));
+    const other=$('mirror').checked&&R.counterpart(role),ob=other&&R.boneFor(model,other);if(ob){const v=R.mirrorVector(model,f[axis]);if(v)R.rotateWorld(ob,new THREE.Quaternion().setFromAxisAngle(v,-sign*Math.PI/36))}satisfyPins();commitRig()}));
+}
+$('pinControl').onclick=()=>edit(()=>{const k=$('bodyControl').value,b=R.boneFor(model,k);state.pins??={};if(state.pins[k])delete state.pins[k];else if(b)state.pins[k]=R.pos(b).toArray()});
+$('clearPins').onclick=()=>edit(()=>state.pins={});
+$('copyMirror').onclick=()=>{const role=$('bodyControl').value,other=R.counterpart(role),c=R.chainFor(model,role),d=other&&R.chainFor(model,other);if(!c||!d||state.pins?.[other])return;const target=R.mirrorPoint(model,R.pos(c[2])),pole=R.mirrorPoint(model,R.pos(c[1]));if(!target||!pole)return;remember();R.solveLimb(d,target,pole);satisfyPins(other);commitRig()};
+function rayFor(e){const rect=renderer.domElement.getBoundingClientRect(),r=new THREE.Raycaster();r.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2),camera);return r}
+renderer.domElement.addEventListener('pointerdown',e=>{
+  if(e.button!==0||activePanel!=='pose'||!model||showingSource||!bodyMarkers?.visible)return;
+  const r=rayFor(e),hit=r.intersectObjects(bodyMarkers.children.filter(m=>m.visible),false)[0];if(!hit)return;
+  const role=hit.object.userData.role;$('bodyControl').value=role;syncBody();updateMarkers();render();
+  e.stopImmediatePropagation();e.preventDefault();
+  if(state.pins?.[role]||(!R.chainFor(model,role)&&!/(elbow|knee|hip)/.test(role)))return;
+  const b=R.boneFor(model,role),point=R.pos(b),plane=new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()),point),start=r.ray.intersectPlane(plane,new THREE.Vector3());
+  if(!start)return;remember();drag={role,plane,offset:point.sub(start),pointer:e.pointerId};controls.enabled=false;renderer.domElement.setPointerCapture(e.pointerId);
+},true);
+renderer.domElement.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.pointer)return;e.stopImmediatePropagation();const p=rayFor(e).ray.intersectPlane(drag.plane,new THREE.Vector3());if(p)moveBody(drag.role,p.add(drag.offset))},true);
+function endDrag(e){if(!drag||e.pointerId!==drag.pointer)return;drag=null;controls.enabled=true;syncControls();refreshJointList();apply();if(renderer.domElement.hasPointerCapture(e.pointerId))renderer.domElement.releasePointerCapture(e.pointerId);e.stopImmediatePropagation()}
+for(const k of ['pointerup','pointercancel','lostpointercapture'])renderer.domElement.addEventListener(k,endDrag,true);
+function setGlobalRotation(){state.rotation_deg=[model.group.rotation.x,model.group.rotation.y,model.group.rotation.z].map(v=>clamp(THREE.MathUtils.radToDeg(v),-180,180))}
+function refreshPresets(){
+  const rows=[];
+  for(const [name,t] of Object.entries(R.templates))rows.push(button(name,'Pose seed',false,()=>{
+    if(!model)return;const scope=$('poseScope').value,blend=Number($('poseBlend').value)/100;
+    if(scope==='head'){message('Head-only requires a saved pose.',true);return}remember();
+    if(!R.seedPose(model,t,scope,blend)){history.pop();message('Map hips, head, shoulders and limb chains first.',true);return}
+    if(scope==='all'&&blend===1&&R.alignOrientation(model,t.orientation))setGlobalRotation();state.pins={};commitRig();message('Applied pose seed; inspect orientation and adjust contacts.');
+  }));
+  for(const p of labData?.presets??[])rows.push(button(p.name,'Saved pose',false,()=>{
+    remember();const scope=$('poseScope').value,blend=Number($('poseBlend').value)/100,n=R.applyPreset(model,p.bones,scope,blend);
+    if(!n){history.pop();message('No compatible semantic bone names in this rig.',true);return}
+    if(scope==='all'&&blend===1){if(p.frame&&R.alignToFrame(model,p.frame))setGlobalRotation();else{state.rotation_deg=p.orientation;model.group.rotation.set(...state.rotation_deg.map(THREE.MathUtils.degToRad),'YXZ')}}state.pins={};commitRig();message('Applied '+n+' compatible controls; verify rest-axis compatibility.');
+  }));$('presetList').replaceChildren(...rows);
+}
+$('exportPresets').onclick=()=>{const blob=new Blob([JSON.stringify(labData?.presets??[],null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='frame-studio-poses.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000)};
+$('importPresets').onchange=()=>{const file=$('importPresets').files[0];$('importPresets').value='';if(!file||!model)return;saveOperation(async()=>{if(file.size>1024*1024)throw Error('Pose library file too large');const rows=JSON.parse(await file.text());if(!Array.isArray(rows)||rows.length>100)throw Error('Expected up to 100 native pose presets');let count=0;try{for(const preset of rows){const data=await labRequest({action:'preset',preset});labData.presets.push(data.preset);count++}}finally{refreshPresets();message('Imported '+count+' presets.')}})};
+$('poseBlend').oninput=()=>$('blendValue').textContent=$('poseBlend').value+'%';
+$('savePreset').onclick=()=>{const name=prompt('Name for shared pose preset');if(!name?.trim())return;saveOperation(async()=>{const data=await labRequest({action:'preset',preset:{name,bones:R.capturePreset(model),orientation:state.rotation_deg,frame:R.frameOrientation(model)}});labData.presets.push(data.preset);refreshPresets();message('Saved reusable pose locally.')})};
+$('placeAnchor').onclick=()=>{
+  if(!model||!state.metric||!basis())return;const anchor=$('placementAnchor').value,orientation=$('placementOrientation').value,mode=state.support.mode;
+  const b=R.boneFor(model,anchor==='head'?'head':'hip');if(!b){message('Map the selected anchor joint first.',true);return}
+  remember();if(orientation!=='keep'&&!R.alignOrientation(model,orientation)){history.pop();message('Map hips, head and shoulders first.',true);return}setGlobalRotation();
+  const d=supportDimensions(),p=R.pos(b),z=anchor==='head'&&mode==='table'?d.length_m/2-d.head_section_m/2:0;
+  const delta=new THREE.Vector3(-p.x,0,z-p.z);state.translation_m=state.translation_m.map((x,i)=>clamp(x+delta.getComponent(i),-5,5));state.pins={};apply();
+  if(model.current.gap!==null)state.translation_m[1]=clamp(state.translation_m[1]-model.current.gap,-5,5);
+  commitRig();setView(view);message('Aligned anchor and lowest overlapping vertex. This is geometric placement, not gravity settling.');
+};
 syncControls();await refreshCatalog();

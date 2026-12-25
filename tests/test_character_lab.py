@@ -56,6 +56,21 @@ class LabTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             L.get(self.root,"../trial-01","standing")
 
+    def test_semantic_revision_and_shared_pose_library(self):
+        self.state["rig"] = {"left_hand": 3, "right_hand": 4}
+        self.state["pins"] = {"left_hand": [.2, .8, .3]}
+        self.state["support"]["mode"] = "bed"
+        revision = L.save(self.root, self.request("prone", "revision", name="Semantic"))["revision"]
+        self.assertEqual(revision["state"], self.state)
+        preset = {"name":"Prone arms", "bones":{"left_hand":{"name":"l_hand","q":[0,0,0,1]}}, "frame":[0,0,0,1]}
+        p = L.save(self.root, self.request("prone", "preset", preset=preset))["preset"]
+        self.assertEqual(L.get(self.root,"trial-01","standing")["presets"],[p])
+        with self.assertRaises(ValueError):
+            L.save(self.root,self.request("prone","preset",preset={**preset,"frame":[0,0,0,0]}))
+        self.state["rig"]["right_hand"] = 3
+        with self.assertRaises(ValueError):
+            L.validate_state(self.state)
+
     def test_symlink(self):
         with tempfile.TemporaryDirectory() as external:
             (self.trial/"character_lab").symlink_to(external,target_is_directory=True)

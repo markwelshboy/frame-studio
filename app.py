@@ -180,6 +180,7 @@ class Handler(BaseHTTPRequestHandler):
         path=urlsplit(self.path).path
         if path=='/':return self.file(E.ROOT/'static/index.html')
         if path=='/characters':return self.file(E.ROOT/'static/characters.html')
+        if path=='/character-rig.js':return self.file(E.ROOT/'static/character-rig.js')
         if path=='/character-lab.js':return self.file(E.ROOT/'static/character-lab.js')
         if path=='/character-viewer.js':return self.file(E.ROOT/'static/character-viewer.js')
         if path=='/characters.css':return self.file(E.ROOT/'static/characters.css')

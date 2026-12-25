@@ -14,7 +14,8 @@
 <div class="workspace">
 <aside class="library">
   <div class="section"><div class="row"><h2>Character trials</h2><button class="iconbtn" id="refresh" title="Refresh trials" aria-label="Refresh trials">↻</button></div><div id="root" class="path"></div><div id="trialList" class="trial-list"></div><p id="catalogMessage" class="muted"></p></div>
-  <div class="section"><h2>Pose</h2><div id="poseList" class="pose-list"></div></div>
+  <div class="section"><h2>Reconstruction</h2><div id="poseList" class="pose-list"></div></div>
+  <div class="section"><h2>Pose library</h2><label class="field-title">Apply to</label><select id="poseScope" class="wide"><option value="all">Whole body</option><option value="arms">Arms only</option><option value="legs">Legs only</option><option value="head">Head / neck (saved only)</option></select><label class="field-title">Blend <span id="blendValue">100%</span></label><input id="poseBlend" type="range" min="0" max="100" value="100" class="wide"><div id="presetList" class="pose-list gap"></div><button id="savePreset" class="wide gap" disabled>Save to pose library</button><button id="exportPresets" class="wide gap">Export library JSON</button><label class="field-title">Import native library JSON</label><input id="importPresets" type="file" accept=".json,application/json" class="wide"><p class="hint">Pose seeds are starting points. Saved poses require matching semantic bone names/rest axes.</p></div>
   <div class="section"><h2>Scale</h2><label class="toggle"><input type="checkbox" id="metric" checked disabled><span>Use metric calibration</span></label><p id="scaleNote" class="muted"></p><div class="stack gap"><button id="calibrate" disabled>Calibrate corrected height</button><button id="loadCalibrationPose" disabled>Load calibration posture</button><button id="resetCalibration" disabled>Use original height basis</button></div><p class="hint">Correct standing posture first; the resulting scale is shared by all poses in this trial.</p></div>
   <div class="section"><h2>Display</h2><div class="seg"><button id="solid" class="selected">Solid</button><button id="wire">Wireframe</button></div><label class="toggle"><input type="checkbox" id="mesh" checked> Body mesh</label><label class="toggle"><input type="checkbox" id="skeleton"> Skeleton overlay</label><label class="toggle"><input type="checkbox" id="grid" checked> Metric grid</label></div>
   <div class="section"><div class="row"><h2>Saved poses</h2><span id="revisionCount" class="muted">0</span></div><div id="revisionList" class="trial-list gap"></div><p id="revisionNote" class="hint">Save a revision to keep your corrections locally.</p></div>
@@ -38,8 +39,21 @@
   <p id="labMessage" role="status" class="muted"></p>
 </main>
 <aside class="references inspector">
-  <div class="inspector-tabs seg"><button class="selected" data-panel="align">Align</button><button data-panel="joint">Joints</button><button data-panel="refs">Refs</button></div>
-  <div id="panel-align" class="inspector-page">
+  <div class="inspector-tabs seg"><button class="selected" data-panel="pose">Pose</button><button data-panel="align">Place</button><button data-panel="joint">Joints</button><button data-panel="refs">Refs</button></div>
+  <div id="panel-pose" class="inspector-page">
+    <div class="section"><div class="row"><h2>Body controls</h2><button id="undo" class="small" disabled>Undo</button><button id="redo" class="small" disabled>Redo</button></div>
+      <p id="rigStatus" class="hint">Load a character to map its rig.</p>
+      <label class="field-title">Control point</label><select id="bodyControl" class="wide"></select>
+      <label class="toggle"><input type="checkbox" id="mirror"> Mirror left / right</label>
+      <label class="field-title">Move in body axes (cm)</label><div id="bodyMoves" class="body-moves"></div>
+      <label class="field-title">Increment (cm)<input id="bodyStep" type="number" min="1" max="30" value="5"></label>
+      <label class="field-title">Rotate selected joint (degrees)</label><div id="bodyRotations" class="body-moves"></div>
+      <div class="seg gap"><button id="pinControl">Pin / unpin</button><button id="clearPins">Clear pins</button></div>
+      <button id="copyMirror" class="wide gap">Copy limb to opposite side</button><p id="pinNote" class="hint"></p><p class="hint">Drag teal hands/feet to move a limb; elbows/knees steer the bend. Drag empty space to orbit. Rotation buttons work in anatomical axes. Pins hold hands/feet during semantic posing, not global placement.</p>
+    </div>
+    <div class="section"><details><summary>Rig mapping / joint assignment</summary><p class="hint">Verify names on a new rig. Select the anatomical joint for each role. Unmapped controls are disabled.</p><div id="rigMapping"></div><button id="autoMap" class="wide gap">Auto-map names</button></details></div>
+  </div>
+  <div id="panel-align" class="inspector-page" hidden>
     <div class="section"><div class="row"><h2>Global alignment</h2><button id="resetAlignment" disabled class="small">Reset</button></div>
       <p class="hint">Rotate around the body centre. Y is up; the table runs along Z.</p>
       <div class="field-title">Rotation <span>degrees</span></div>
@@ -49,13 +63,13 @@
       <div class="seg gap"><button id="pitchMinus" disabled>−5° pitch</button><button id="pitchPlus" disabled>+5° pitch</button></div>
     </div>
     <div class="section"><h2>Support surface</h2>
-      <div class="seg" id="supportModes"><button data-support="none" class="selected">None</button><button data-support="floor">Floor</button><button data-support="table">Table</button></div>
+      <div class="seg" id="supportModes"><button data-support="none" class="selected">None</button><button data-support="floor">Floor</button><button data-support="table">Table</button><button data-support="bed">Bed</button><button data-support="chair">Chair</button></div>
       <div id="tableControls" hidden>
         <div class="field-title" id="tableSize"></div><p id="tableSource" class="hint"></p>
         <label class="field-inline">Top height (cm)<input id="supportHeight" type="number" min="10" max="200" step="1" value="78"></label>
         <label class="toggle"><input type="checkbox" id="xray"> Transparent pad</label>
       </div>
-      <button id="snap" class="wide gap" disabled>Snap to surface</button>
+      <label class="field-title">Placement anchor</label><select id="placementAnchor" class="wide"><option value="center">Centre body / pelvis</option><option value="head">Head / face aperture</option><option value="seat">Seat / pelvis</option></select><label class="field-title">Orientation</label><select id="placementOrientation" class="wide"><option value="keep">Keep current</option><option value="prone">Face down, head +Z</option><option value="supine">Face up, head +Z</option><option value="side">Side lying</option><option value="upright">Upright / seated</option></select><button id="placeAnchor" class="wide gap" disabled>Align to anchor</button><button id="snap" class="wide gap" disabled>Snap to surface</button>
       <p id="contactNote" class="hint">Set a support surface to measure clearance.</p>
     </div>
     <div class="section"><h2>Pose basis</h2><div class="seg"><button id="baseSource" class="selected" disabled>Reconstructed</button><button id="baseDefault" disabled>GLB default</button></div><p class="hint">GLB default is the unanimated node state, not necessarily a neutral anatomy pose.</p><button id="resetAll" class="wide gap" disabled>Reset all edits</button></div>

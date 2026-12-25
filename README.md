@@ -77,11 +77,50 @@ containing `manifest.json` and `standing.glb`, `prone.glb`, and/or
 `FRAME_STUDIO_CHARACTER_DATA_DIR`. References must be inside that root
 (including after resolving symlinks). No character assets are uploaded.
 
+### Character Lab V2 — pose, library and placement
+
+* **Pose** is the default inspector. Verify automatic anatomical name mapping
+  under Rig mapping; unrecognised MHR names require manual assignment. Mapping
+  is retained in saved revisions. Drag wrist/ankle points for two-link IK, or
+  elbows/knees to steer their bend plane. The solver preserves segment lengths
+  and applies an approximate flexion range; it is not a full-body anatomical
+  solver. Head/neck/torso and individual joints use body-axis rotation buttons.
+* Move controls use character-relative directions; mirror and copy limb use
+  the current anatomical sagittal plane. Pin hands/feet to world targets while
+  semantic posing (only reachable targets can be held). Global placement and
+  fresh poses clear pins; the advanced FK editor remains unconstrained.
+  Undo/redo covers edits in the current reconstruction.
+* Pose seeds offer standing, prone, supine, seated and side lying. Start from
+  standing for best results; seeds adjust major limbs and body orientation,
+  not all detailed joints or fingers. Select arms/legs only and blend for local
+  changes. Save a shared named preset; it stores semantic joint rotation
+  deltas relative to GLB default and an anatomical world frame, not mesh or
+  body size. Matching bone names and compatible rest axes are required;
+  inspect any cross-character result. Poseography GLB reconstructions already
+  appear in the reconstruction list and can be corrected/saved here.
+* Presets are JSON in the local character root's `pose-library/` directory;
+  import/export native library JSON for backup and transfer. No assets or JSON
+  are committed to Git. Saved revisions remain source-hash-bound.
+* **Place** supports floor, the metadata-informed table, a generic bed and
+  chair-seat proxy. Select orientation, anchor (pelvis or head/face aperture)
+  and Align to anchor, then tune centimetre translations and pitch/yaw/roll.
+  Snap aligns the lowest mesh vertex over the support; the head anchor is
+  the head joint, not a calculated facial contact point. Chair uses only a
+  seat plane, not backrest collision. These are local lab supports, not an
+  arbitrary object picker in the room. Export GLB includes only the posed rig
+  in lab coordinates. Gravity, cushion compression, soft-tissue settling,
+  actual scene object placement and rendering integration remain future work.
+
+Run the local synthetic rig regression after installing Three.js:
+
+    node tests/test_character_rig.mjs
+    python -m unittest discover -s tests -q
+
 ### Align and inspect
 
 * Select a pose and use Orbit, Front, Rear, Left, Right or Top. The named
   orthographic views are glTF axes, not inferred anatomical directions.
-* **Align**: pitch X, yaw Y, roll Z in degrees; translation in centimetres.
+* **Place**: pitch X, yaw Y, roll Z in degrees; translation in centimetres.
   Rotation is around the original posed mesh bounding-box centre, with Euler
   order YXZ. The initial placement centres the body in X/Z, with its lowest
   point on the grid. Global rotation/translation and joint offsets do not
