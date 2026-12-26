@@ -4,9 +4,9 @@ import {measure} from '/character-lab.js';
 import {mhrProfile} from '/character-rig.js';
 
 const $=id=>document.getElementById(id), viewNames={front:'Front',left:'Left / side',rear:'Rear',three_quarter:'Three-quarter'};
-const modeNames={raw:'Raw',shape:'Shape only','shape-proportions':'Shape + proportions',silhouette:'Silhouette fit (24)'};
-const notes={views:'Four independent raw poses, automatic FoV. No shared shape or proportions applied.',fov:'Front and side independently, Auto plus 15°, 20°, 25°, 30°, 40°. No shared shape applied.',shape:'One pose prediction, four variants. Shape profile from all four views at Auto FoV. Silhouette uses the node’s inferred border mask (no supplied segmentation).'};
-let data=null, selectedTrial=null, entries=new Map(), direction='left', busy=false;
+const modeNames={raw:'Raw',shape:'Shape only','shape-proportions':'Shape + proportions',silhouette:'Silhouette fit (24)',source:'Original shape + proportions',corrected:'Fused neutral · unscaled',calibrated:'Fused neutral · calibrated'};
+const notes={views:'Four independent raw poses, automatic FoV. No shared shape or proportions applied.',fov:'Front and side independently, Auto plus 15°, 20°, 25°, 30°, 40°. No shared shape applied.',shape:'One pose prediction, four variants. Shape profile from all four views at Auto FoV. Silhouette uses the node’s inferred border mask (no supplied segmentation).',neutral:'Experimental two-view pose fusion using the front mesh and lateral alignment, plus sagittal directions from the side. Preserves front shape and bone lengths before uniform height calibration. No GPU submission.'};
+let data=null, selectedTrial=null, entries=new Map(), direction='left', busy=false, lastNeutral=null;
 const loader=new GLTFLoader(), el=(tag,text)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;return x};
 const asset=(r,name)=>'/extraction-assets/'+r.id+'/'+encodeURIComponent(name);
 function opt(value,label){const o=el('option',label);o.value=value;return o}
@@ -26,12 +26,17 @@ function setupRefs(){
  validate();
 }
 function validate(){
+ const neutral=$('batch').value==='neutral';
+ $('refs').hidden=neutral;$('neutralOptions').hidden=!neutral;
+ const pairs=(data?.neutral_pairs??[]).filter(p=>p.trial===trial()?.id);
+ updateOptions($('neutralPair'),pairs.length?pairs.map(p=>[p.front+'/'+p.left,'Front '+new Date(p.front_created*1000).toLocaleString()+' / Left '+new Date(p.left_created*1000).toLocaleString()]):[['','Run Batch C for front and left at Auto FoV first']]);
  const refs=Object.keys(viewNames).map(v=>$('ref-'+v)?.value);
- $('run').disabled=busy||!!data?.active||!trial()||refs.some(v=>!v)||new Set(refs).size!==4;
- $('run').textContent='Run '+($('batch').value==='fov'?12:4)+' extractions';
+ $('run').disabled=busy||!!data?.active||!trial()||(neutral?!$('neutralPair').value:(refs.some(v=>!v)||new Set(refs).size!==4));
+ $('run').textContent=neutral?'Reconstruct locally':'Run '+($('batch').value==='fov'?12:4)+' extractions';
+ $('worker').textContent=neutral?'Local CPU · cached GLBs only':(data?.target?'Pinned '+data.target.name+' · '+data.target.pod_id:'Unpinned ComfyUI tunnel')+' · '+(data?.url??'');
  $('batchNote').textContent=notes[$('batch').value];$('shapeOptions').hidden=$('batch').value!=='shape';
 }
-function describe(r,c){return viewNames[c.view]+' · '+(c.fov?c.fov+'°':'Auto')+' · '+modeNames[c.mode]}
+function describe(r,c){if(r.batch==='neutral')return c.mode==='source'?viewNames[c.view]+' · '+modeNames[c.mode]:modeNames[c.mode];return viewNames[c.view]+' · '+(c.fov?c.fov+'°':'Auto')+' · '+modeNames[c.mode]}
 function listResults(){
  const t=trial();entries=new Map();
  if(t){
@@ -41,7 +46,7 @@ function listResults(){
  for(const r of data.runs.filter(r=>r.trial===t?.id)){
   for(const c of r.candidates.filter(c=>c.status==='completed')){
    const key=r.id+'/'+c.id;
-   entries.set(key,{url:asset(r,c.id+'.glb'),label:describe(r,c)+' · '+new Date(r.created*1000).toLocaleString(),ref:{url:asset(r,r.inputs[c.view].file),name:r.inputs[c.view].name}});
+   entries.set(key,{url:asset(r,c.id+'.glb'),label:describe(r,c)+' · '+new Date(r.created*1000).toLocaleString(),ref:{url:asset(r,r.inputs[c.view].file),name:r.inputs[c.view].name},calibrated:c.mode==='calibrated'});
   }
  }
  const options=[['','Select result…'],...[...entries].map(([k,e])=>[k,e.label])];
@@ -58,6 +63,12 @@ function listRuns(){
  for(const r of data.runs.filter(r=>r.trial===trial()?.id)){
   const detail=el('details');detail.dataset.id=r.id;detail.open=open.has(r.id)||r.id===data.active;
   detail.append(el('summary',r.batch.toUpperCase()+' · '+new Date(r.created*1000).toLocaleString()+' · '+r.status+' · '+r.candidates.filter(c=>c.status==='completed').length+'/'+r.candidates.length));
+  if(r.diagnostics){
+   const d=r.diagnostics,cm=x=>(x*100).toFixed(1)+' cm',deg=x=>x.toFixed(1)+'°';
+   const p=el('p','Height: '+cm(d.front.height_m)+' → '+cm(d.corrected.height_m)+' → '+cm(d.calibrated.height_m)+' · head forward: '+cm(d.front.head_forward_m)+' → '+cm(d.corrected.head_forward_m)+' · lateral: '+deg(d.front.coronal_deg)+' → '+deg(d.corrected.coronal_deg)+' · scale '+d.scale_factor.toFixed(5)+'×');p.className='muted';detail.append(p);
+   detail.append(el('p','Sole clearance (unscaled, left/right): '+d.corrected.sole_clearance_m.map(x=>x==null?'n/a':(x*1000).toFixed(1)+' mm').join(' / ')));
+   for(const w of d.warnings??[]){const p=el('p',w);p.className='hint';detail.append(p)}
+  }
   if(r.error){const p=el('p',r.error);p.className='error';detail.append(p)}
   if(r.prompt_id)detail.append(el('p','Prompt: '+r.prompt_id));
   if(r.prompt_id&&['interrupted','failed','partial'].includes(r.status)){
@@ -74,18 +85,18 @@ function listRuns(){
 async function refresh(){
  try{const response=await fetch('/api/extraction-debug');if(!response.ok)throw Error('Debug API unavailable');data=await response.json();
  updateOptions($('trial'),data.trials.map(t=>[t.id,t.id]));if(selectedTrial!==$('trial').value)setupRefs();
- $('worker').textContent=(data.target?'Pinned '+data.target.name+' · '+data.target.pod_id:'Unpinned ComfyUI tunnel')+' · '+data.url;
- $('status').textContent=data.active?'Running on worker · '+(data.runs.find(r=>r.id===data.active)?.status??'preparing'):'Ready · explicit submission only';
+ const activeRun=data.runs.find(r=>r.id===data.active);$('status').textContent=data.active?(activeRun?.batch==='neutral'?'Local reconstruction · ':'Running on worker · ')+(activeRun?.status??'preparing'):'Ready · explicit submission only';
  validate();listResults();listRuns();
+ if(lastNeutral){const r=data.runs.find(x=>x.id===lastNeutral);if(r&&!['solving','preparing'].includes(r.status)){if(r.status==='completed'&&r.trial===trial()?.id){$('a').value=r.id+'/front-source';$('b').value=r.id+'/neutral-corrected';load('a');load('b');}lastNeutral=null;}}
  }catch(e){$('error').textContent=e.message}
 }
 async function submit(payload){
  if(busy)return;busy=true;validate();$('error').textContent='';
- try{const res=await fetch('/api/extraction-debug',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const j=await res.json();if(!res.ok)throw Error(j.error??res.statusText);await refresh()}
+ try{const res=await fetch('/api/extraction-debug',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const j=await res.json();if(!res.ok)throw Error(j.error??res.statusText);if(payload.batch==='neutral')lastNeutral=j.id;await refresh()}
  catch(e){$('error').textContent=e.message}finally{busy=false;validate()}
 }
-$('trial').onchange=()=>{setupRefs();listResults();listRuns()};$('batch').onchange=validate;
-$('run').onclick=()=>submit({action:'start',trial:trial().id,batch:$('batch').value,driver:$('driver').value,fov:Number($('fov').value),refs:Object.fromEntries(Object.keys(viewNames).map(v=>[v,$('ref-'+v).value]))});
+$('trial').onchange=()=>{setupRefs();listResults();listRuns()};$('batch').onchange=validate;$('neutralPair').onchange=validate;
+$('run').onclick=()=>{if($('batch').value==='neutral'){const [front_run,left_run]=$('neutralPair').value.split('/');return submit({action:'start',batch:'neutral',trial:trial().id,front_run,left_run})}return submit({action:'start',trial:trial().id,batch:$('batch').value,driver:$('driver').value,fov:Number($('fov').value),refs:Object.fromEntries(Object.keys(viewNames).map(v=>[v,$('ref-'+v).value]))})};
 function pane(key){
  const suffix=key.toUpperCase(),host=$('scene'+suffix),scene=new T.Scene();scene.background=new T.Color('#181d25');
  const renderer=new T.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));host.prepend(renderer.domElement);
@@ -123,7 +134,7 @@ async function load(key){
   p.metric={height:size.y,headOffset:head.z-hip.z,width:size.x,depth:size.z,extent:Math.max(Math.abs(bounds.min.x-hip.x),Math.abs(bounds.max.x-hip.x),Math.abs(bounds.min.z-hip.z),Math.abs(bounds.max.z-hip.z))};
   p.model=group;p.scene.add(group);message.hidden=true;
   const cm=x=>(x*100).toFixed(1)+' cm';
-  $('metrics'+p.suffix).textContent='Raw height '+cm(size.y)+' · width '+cm(size.x)+' · depth '+cm(size.z)+' · head joint forward of pelvis '+cm(p.metric.headOffset);
+  $('metrics'+p.suffix).textContent=(e.calibrated?'Calibrated height ':'Mesh height ')+cm(size.y)+' · width '+cm(size.x)+' · depth '+cm(size.z)+' · head joint forward of pelvis '+cm(p.metric.headOffset);
   renderAll();
  }catch(e){if(token===p.token){message.hidden=false;message.textContent=e.message}}
 }

@@ -13,13 +13,17 @@ from character_pilot import pilot
 
 VIEWS = ("front", "left", "rear", "three_quarter")
 FOVS = (0, 15, 20, 25, 30, 40)
-ACTIVE = {"preparing", "submitted", "retrieving"}
+ACTIVE = {"preparing", "submitted", "retrieving", "solving"}
 
 
 def candidates(batch, driver="front", fov=0):
     def row(view, angle, mode="raw", iterations=0):
         return dict(id=f"{view}-{angle}-{mode}", view=view, fov=angle,
                     mode=mode, fit_iterations=iterations, status="pending")
+    if batch == "neutral":
+        return [dict(id=id,view=view,fov=0,mode=mode,fit_iterations=0,status="pending")
+                for id,view,mode in (("front-source","front","source"),("left-source","left","source"),
+                                     ("neutral-corrected","front","corrected"),("neutral-calibrated","front","calibrated"))]
     if batch == "views":
         return [row(v, 0) for v in VIEWS]
     if batch == "fov":
@@ -32,6 +36,8 @@ def candidates(batch, driver="front", fov=0):
 
 
 def make_graph(rows, names, prefix):
+    if any(r["mode"] in {"source","corrected","calibrated"} for r in rows):
+        raise ValueError("Neutral reconstruction is local, not a ComfyUI graph")
     graph, outputs, predictions, profiles = {}, {}, {}, {}
     def node(kind, **inputs):
         key = str(len(graph)+1)
@@ -82,7 +88,7 @@ class Debug:
         self.active = None
         for run in self.runs():
             if run["status"] in ACTIVE:
-                run.update(status="interrupted", error="Local service restarted. Retrieve against the original pod; never resubmit automatically.")
+                run.update(status="interrupted", error=("Local solve interrupted; start a new local batch." if run.get("batch")=="neutral" else "Local service restarted. Retrieve against the original pod; never resubmit automatically."))
                 self.save(run)
 
     def path(self, id):
@@ -110,9 +116,39 @@ class Debug:
     def save(self, run):
         pilot.write_json(self.path(run["id"])/"manifest.json",run)
 
+    @staticmethod
+    def neutral_source(run, view):
+        if run.get("batch")!="shape":
+            return None
+        return next((r for r in run.get("candidates",[]) if r.get("view")==view
+                     and r.get("fov")==0 and r.get("mode")=="shape-proportions"
+                     and r.get("status")=="completed" and r.get("artifact",{}).get("sha256")), None)
+
+    @staticmethod
+    def reference_key(run):
+        try:
+            hashes=tuple(run["inputs"][v]["sha256"] for v in VIEWS)
+            if not all(re.fullmatch(r"[a-f0-9]{64}",h) for h in hashes):return None
+            return (run["trial"],run["model"],*hashes)
+        except (KeyError,TypeError):return None
+
+    def neutral_pairs(self, runs):
+        # Offer the most recent compatible pair per reference snapshot/model.
+        # No probing of the pod and no new extractions.
+        fronts={};sides={}
+        for run in runs:
+            key=self.reference_key(run)
+            if key is None:continue
+            if self.neutral_source(run,"front"):fronts.setdefault(key,run)
+            if self.neutral_source(run,"left"):sides.setdefault(key,run)
+        return [dict(trial=front["trial"],front=front["id"],left=sides[key]["id"],
+                     front_created=front["created"],left_created=sides[key]["created"])
+                for key,front in fronts.items() if key in sides]
+
     def catalog(self):
         with self.lock:
-            return {**C.catalog(self.root),"runs":self.runs(),"active":self.active,
+            runs=self.runs()
+            return {**C.catalog(self.root),"runs":runs,"neutral_pairs":self.neutral_pairs(runs),"active":self.active,
                     "target":self.target,"url":self.url}
 
     def asset(self,id,name):
@@ -139,6 +175,36 @@ class Debug:
                     raise ValueError("Retrieval after restart requires a pinned VCP target")
                 run.update(status="retrieving",error=None)
                 resume=True
+            elif data.get("action")=="start" and data.get("batch")=="neutral":
+                trial,_=C.trial_catalog(self.root,data["trial"])
+                front,left=self.read(data["front_run"]),self.read(data["left_run"])
+                key=self.reference_key(front)
+                if key is None or key!=self.reference_key(left) or front["trial"]!=trial["id"]:
+                    raise ValueError("Front and side must be Batch C results for the same trial, model and reference snapshots")
+                sources={}
+                for view,source in (("front",front),("left",left)):
+                    row=self.neutral_source(source,view)
+                    if not row or not self.asset(source["id"],row["id"]+".glb"):
+                        raise ValueError("Run Batch C with Auto FoV and Shape + proportions for both front and left first")
+                    sources[view]=dict(run=source["id"],candidate=row["id"],sha256=row["artifact"]["sha256"])
+                # Copy reference snapshots only after validating each path and digest.
+                snapshots={}
+                for v in VIEWS:
+                    ref=front["inputs"][v]; p=self.asset(front["id"],ref["file"])
+                    if not p:raise ValueError("Original reference snapshot missing")
+                    content=p.read_bytes()
+                    if hashlib.sha256(content).hexdigest()!=ref["sha256"]:
+                        raise ValueError("Original reference snapshot changed")
+                    snapshots[v]=(ref,content)
+                id=uuid.uuid4().hex
+                out=self.path(id);out.mkdir();inputs={}
+                for v,(ref,content) in snapshots.items():
+                    name=v+Path(ref["file"]).suffix.lower()
+                    (out/name).write_bytes(content);inputs[v]=dict(file=name,name=ref["name"],sha256=ref["sha256"])
+                run=dict(id=id,trial=trial["id"],height_m=trial["height_m"],created=time.time(),
+                         batch="neutral",model=front["model"],inputs=inputs,candidates=candidates("neutral"),
+                         sources=sources,url=None,target=None,status="solving",prompt_id=None,error=None)
+                resume=False
             elif data.get("action")=="start":
                 rows=candidates(data["batch"],data.get("driver","front"),data.get("fov",0))
                 trial, assets=C.trial_catalog(self.root,data["trial"])
@@ -170,9 +236,36 @@ class Debug:
             threading.Thread(target=self.work,args=(run,resume),daemon=True).start()
             return {"id":run["id"]}
 
+    def solve_neutral(self,run):
+        from character_pilot.neutral_reconstruction import reconstruct
+        out=self.path(run["id"])
+        def write(row,content):
+            info=pilot.glb_info(content)
+            dest=out/(row["id"]+".glb")
+            tmp=dest.with_suffix(".glb.tmp");tmp.write_bytes(content);tmp.replace(dest)
+            row.update(status="completed",artifact=info,error=None);self.save(run)
+        content={}
+        for view,row in zip(("front","left"),run["candidates"][:2]):
+            source=run["sources"][view]
+            p=self.asset(source["run"],source["candidate"]+".glb")
+            if not p:raise ValueError("Source GLB disappeared")
+            raw=p.read_bytes()
+            if hashlib.sha256(raw).hexdigest()!=source["sha256"]:
+                raise ValueError("Source GLB digest mismatch")
+            content[view]=raw
+            write(row,raw)
+        corrected,calibrated,report=reconstruct(content["front"],content["left"],run["height_m"])
+        run["diagnostics"]=report
+        write(run["candidates"][2],corrected)
+        write(run["candidates"][3],calibrated)
+        run.update(status="completed",error=None)
+
     def work(self, run, resume=False):
         out=self.path(run["id"])
         try:
+            if run.get("batch")=="neutral":
+                self.solve_neutral(run)
+                return
             if not resume:
                 pilot.preflight(self.url,pilot.MODEL)
                 names={v:pilot.upload(self.url,out/r["file"],run["id"],i)
@@ -227,7 +320,11 @@ class Debug:
                 raise TimeoutError("Timed out waiting for original ComfyUI prompt. Retrieve later; do not resubmit blindly.")
         except Exception as e:
             run.update(status="failed",error=str(e))
-            if not run.get("prompt_id"):
+            if run.get("batch")=="neutral":
+                for row in run["candidates"]:
+                    if row["status"]=="pending":row.update(status="failed",error=str(e))
+                if any(r["status"]=="completed" for r in run["candidates"]):run["status"]="partial"
+            elif not run.get("prompt_id"):
                 run["error"] += " No confirmed prompt ID; check original worker queue before starting another batch."
         finally:
             with self.lock:

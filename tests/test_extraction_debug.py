@@ -56,3 +56,18 @@ class ExtractionDebugTests(unittest.TestCase):
             self.assertEqual(saved['candidates'][0]['status'],'completed')
             self.assertEqual(debug.asset(id,'one.glb'),out/'one.glb')
             self.assertIsNone(debug.asset(id,'two.glb'))
+
+    def test_neutral_pair_requires_matching_sources(self):
+        def source(id,view,hashes):
+            return dict(id=id,trial='trial-01',batch='shape',model='MHR',created=1,
+                        inputs={v:dict(sha256=h) for v,h in zip(VIEWS,hashes)},
+                        candidates=[dict(id=view+'-0-shape-proportions',view=view,fov=0,
+                            mode='shape-proportions',status='completed',artifact={'sha256':'a'*64})])
+        with tempfile.TemporaryDirectory() as d:
+            debug=Debug(Path(d),'http://localhost:47960')
+            f=source('a'*32,'front',['1'*64]*4)
+            s=source('b'*32,'left',['1'*64]*4)
+            self.assertEqual(debug.neutral_pairs([f,s])[0]['left'],s['id'])
+            s['inputs']['rear']['sha256']='2'*64
+            self.assertEqual(debug.neutral_pairs([f,s]),[])
+            with self.assertRaises(ValueError):make_graph(candidates('neutral'),{},'test')
