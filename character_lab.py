@@ -107,7 +107,7 @@ def context(root, trial, pose):
     directory = root.resolve() / trial / "character_lab"
     if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
         raise ValueError("Invalid character lab directory")
-    return entry, glb, directory, assets.get("mesh-standing")
+    return entry, glb, directory, assets.get("mesh-canonical" if pose == "canonical" else "mesh-standing")
 
 
 def checksum(path):
@@ -215,8 +215,8 @@ def validate_state(s):
 def get(root, trial, pose, project=None):
     entry, glb, directory, standing = context(root, trial, pose)
     source = checksum(glb)
-    stand_sha = source if pose == "standing" else checksum(standing)
-    calibration = read_json(directory / "calibration.json")
+    stand_sha = source if pose in {"standing", "canonical"} else checksum(standing)
+    calibration = read_json(directory / ("canonical-calibration.json" if pose == "canonical" else "calibration.json"))
     if calibration and (calibration.get("standing_sha256") != stand_sha or calibration.get("target_height_m") != entry["height_m"]):
         calibration = None
     if calibration:
@@ -276,7 +276,7 @@ def save(root, b):
         atomic(directory / ("revision-" + revision["id"] + ".json"), revision)
         return {"revision": revision}
     if action == "calibration":
-        if pose != "standing" or b.get("confirmed") is not True:
+        if pose not in {"standing", "canonical"} or b.get("confirmed") is not True:
             raise ValueError("Confirm an upright standing pose before recalibrating")
         dims = vector(b["raw_extents_m"], .001, 5)
         height = num(dims[1], .4, 3.5)
@@ -285,11 +285,11 @@ def save(root, b):
         data = {"schema": SCHEMA, "created": now, "standing_sha256": source,
                 "target_height_m": entry["height_m"], "raw_height_m": height,
                 "raw_extents_m": dims, "scale_factor": entry["height_m"] / height, "state": state}
-        atomic(directory / "calibration.json", data)
+        atomic(directory / ("canonical-calibration.json" if pose == "canonical" else "calibration.json"), data)
         return {"calibration": data}
     if action == "reset_calibration":
-        if pose != "standing":
+        if pose not in {"standing", "canonical"}:
             raise ValueError("Reset calibration from standing")
-        (directory / "calibration.json").unlink(missing_ok=True)
+        (directory / ("canonical-calibration.json" if pose == "canonical" else "calibration.json")).unlink(missing_ok=True)
         return {"calibration": None}
     raise ValueError("Unknown Character Lab action")

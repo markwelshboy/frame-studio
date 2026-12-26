@@ -1,5 +1,8 @@
 """Opt-in, local SAM3D Body controlled extraction comparisons."""
 import hashlib
+import math
+import os
+import tempfile
 import json
 import re
 import threading
@@ -161,10 +164,62 @@ class Debug:
         except (ValueError,OSError,KeyError): pass
         return None
 
+    def adopt(self, data):
+        """Promote only the verified, unscaled neutral reconstruction."""
+        from character_lab import atomic
+        from character_pilot.neutral_reconstruction import Model
+        trial, _ = C.trial_catalog(self.root, data["trial"])
+        run = self.read(data["id"])
+        if (data.get("confirmed") is not True or run.get("trial") != trial["id"]
+                or run.get("batch") != "neutral" or run.get("status") != "completed"):
+            raise ValueError("Confirm a completed local neutral reconstruction for this trial")
+        candidate = next((c for c in run["candidates"] if c["id"] == "neutral-corrected"
+                          and c["status"] == "completed"), None)
+        path = self.asset(run["id"], "neutral-corrected.glb")
+        if not candidate or not path:
+            raise ValueError("Unscaled reconstruction missing")
+        content = path.read_bytes()
+        sha = hashlib.sha256(content).hexdigest()
+        if sha != candidate["artifact"]["sha256"]:
+            raise ValueError("Reconstruction checksum changed")
+        metrics = Model(content).metrics()
+        height = metrics["height_m"]
+        if not math.isfinite(height) or not .4 <= height <= 3.5 or not math.isclose(
+                height, run["diagnostics"]["corrected"]["height_m"], abs_tol=1e-5):
+            raise ValueError("Reconstruction height does not match diagnostics")
+        folder = self.root / trial["id"] / "canonical"
+        pointer = folder.parent / "canonical.json"
+        if folder.is_symlink() or pointer.is_symlink():
+            raise ValueError("Unsafe canonical path")
+        folder.mkdir(exist_ok=True)
+        dest = folder / (sha + ".glb")
+        if dest.is_symlink():
+            raise ValueError("Unsafe canonical asset")
+        if dest.exists():
+            if hashlib.sha256(dest.read_bytes()).hexdigest() != sha:
+                raise ValueError("Existing canonical asset checksum changed")
+        else:
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False) as f:
+                tmp = Path(f.name)
+                try:
+                    f.write(content); f.flush(); os.fsync(f.fileno())
+                    os.replace(tmp, dest)
+                finally:
+                    tmp.unlink(missing_ok=True)
+        record = dict(schema=1, sha256=sha, run_id=run["id"], raw_height_m=height,
+                      target_height_m=trial["height_m"], created=time.time(),
+                      model=run["model"], sources=run.get("sources", {}))
+        if trial.get("canonical", {}) and trial["canonical"]["sha256"] == sha and trial["canonical"]["run_id"] == run["id"]:
+            return {"canonical": trial["canonical"]}
+        atomic(pointer, record)
+        return {"canonical": record}
+
     def action(self, data):
         with self.lock:
             if self.active:
                 raise ValueError("An extraction debug batch is already running")
+            if data.get("action")=="adopt":
+                return self.adopt(data)
             if data.get("action")=="resume":
                 run=self.read(data["id"])
                 if run["status"] not in {"interrupted","failed","partial"} or not run.get("prompt_id"):

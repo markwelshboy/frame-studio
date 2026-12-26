@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp"}
-POSES = ("standing", "prone", "poseography")
+POSES = ("canonical", "standing", "prone", "poseography")
 VENDOR_ROOT = Path(__file__).resolve().parent / "character_pilot/viewer/node_modules/three"
 
 
@@ -66,16 +66,41 @@ def trial_catalog(root, name):
     if not isinstance(drivers, dict):
         raise ValueError("Invalid drivers")
     models = []
+    canonical = None
+    pointer = trial / "canonical.json"
+    folder = trial / "canonical"
+    try:
+        if not pointer.is_symlink() and not folder.is_symlink() and pointer.stat().st_size < 65536:
+            record = json.loads(pointer.read_text())
+            sha = record["sha256"]
+            if record["schema"] == 1 and re.fullmatch(r"[a-f0-9]{64}", sha):
+                path = folder / (sha + ".glb")
+                if not path.is_symlink() and contained_file(trial, path, {".glb"}):
+                    canonical = record
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     for pose in POSES:
+        if pose == "canonical":
+            if canonical is None:
+                continue
+            glb = folder / (canonical["sha256"] + ".glb")
+            key = "mesh-canonical-" + canonical["sha256"]
+            driver = ref_image(drivers.get("standing"), "driver-canonical", "Standing reference")
+            models.append({"id": pose, "label": "Canonical standing", "url": register(key, glb),
+                           "bytes": glb.stat().st_size, "driver": driver})
+            assets["mesh-canonical"] = glb
+            continue
         glb = contained_file(root, trial / (pose + ".glb"), {".glb"})
         if glb is None:
             continue
         driver = ref_image(drivers.get(pose), "driver-" + pose, pose.title() + " driver")
         models.append({"id": pose, "url": register("mesh-" + pose, glb),
-                       "bytes": glb.stat().st_size, "driver": driver})
+                       "bytes": glb.stat().st_size, "driver": driver,
+                       "label": "Standing · original" if canonical and pose == "standing" else pose.title()})
     if not models:
         raise ValueError("No GLB models found")
-    return {"id": name, "height_m": height, "models": models, "references": references,
+    return {"id": name, "height_m": height, "models": models, "references": references, "canonical": canonical,
+            "preferred_pose": "canonical" if canonical else ("standing" if any(m["id"] == "standing" for m in models) else models[0]["id"]),
             "missing_reference_count": max(0, len(refs[:20]) - len(references)) if isinstance(refs, list) else 0}, assets
 
 

@@ -71,3 +71,49 @@ class ExtractionDebugTests(unittest.TestCase):
             s['inputs']['rear']['sha256']='2'*64
             self.assertEqual(debug.neutral_pairs([f,s]),[])
             with self.assertRaises(ValueError):make_graph(candidates('neutral'),{},'test')
+
+    def test_adopt_unscaled_canonical_preserves_legacy(self):
+        import hashlib
+        import character_viewer as C
+        import character_lab as L
+        from test_neutral_reconstruction import synthetic
+        from character_pilot.neutral_reconstruction import reconstruct
+        original = synthetic(.28,.02)
+        corrected, calibrated, diagnostics = reconstruct(original,synthetic(.06,.18),1.75)
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);trial=root/'trial-01';trial.mkdir()
+            (trial/'manifest.json').write_text(json.dumps({'height_m':1.75}))
+            (trial/'standing.glb').write_bytes(original)
+            (trial/'prone.glb').write_bytes(original)
+            debug=Debug(root,'http://localhost:47960')
+            id='d'*32;out=debug.path(id);out.mkdir()
+            rows=candidates('neutral')
+            for row,content in zip(rows[2:],(corrected,calibrated)):
+                (out/(row['id']+'.glb')).write_bytes(content)
+                row.update(status='completed',artifact={'sha256':hashlib.sha256(content).hexdigest()})
+            debug.save(dict(id=id,trial='trial-01',height_m=1.75,created=2,batch='neutral',
+                            model='MHR',status='completed',inputs={},candidates=rows,diagnostics=diagnostics))
+            state={'pose_base':'source','rotation_deg':[0,0,0],'translation_m':[0,0,0],
+                   'metric':True,'joints':{},'support':{'mode':'none','height_m':.78,'xray':False}}
+            # use known-valid support mode
+            state['support']['mode']='table'
+            sha=L.checksum(trial/'standing.glb')
+            request=dict(trial='trial-01',pose='standing',source_sha256=sha,state=state)
+            legacy=L.save(root,{**request,'action':'calibration','confirmed':True,'raw_extents_m':[.45,1.67,.44]})['calibration']
+            payload=dict(action='adopt',id=id,trial='trial-01',confirmed=True)
+            with self.assertRaises(ValueError):debug.action({**payload,'confirmed':False})
+            record=debug.action(payload)['canonical']
+            self.assertEqual(record,debug.action(payload)['canonical'])
+            entry,assets=C.trial_catalog(root,'trial-01')
+            self.assertEqual(entry['preferred_pose'],'canonical')
+            self.assertEqual(assets['mesh-canonical'].read_bytes(),corrected)
+            self.assertEqual((trial/'standing.glb').read_bytes(),original)
+            self.assertEqual(L.get(root,'trial-01','prone')['calibration'],legacy)
+            self.assertIsNone(L.get(root,'trial-01','canonical')['calibration'])
+            self.assertEqual(L.get(root,'trial-01','canonical')['standing_sha256'],record['sha256'])
+            L.save(root,{**request,'pose':'canonical','source_sha256':record['sha256'],
+                         'action':'calibration','confirmed':True,'raw_extents_m':[.45,1.71,.3]})
+            self.assertEqual(L.get(root,'trial-01','prone')['calibration'],legacy)
+            self.assertEqual(L.get(root,'trial-01','canonical')['calibration']['raw_height_m'],1.71)
+            (out/'neutral-corrected.glb').write_bytes(calibrated)
+            with self.assertRaises(ValueError):debug.action(payload)

@@ -133,7 +133,7 @@ function updateMeasurement(){
   $('scale').textContent=s.toFixed(5)+'×';$('joints').textContent=model.bones.length;
   $('rawHeight').textContent=standingBounds?cm(standingBounds.y):'—';
   $('heightBasis').textContent=basis()?cm(basis()):'—';
-  $('scaleNote').textContent=basis()?(labData?.calibration?'Corrected standing':'Original posed standing')+' · '+(trial.height_m/basis()).toFixed(5)+'× for every pose.':'Standing calibration unavailable.';
+  $('scaleNote').textContent=basis()?(labData?.calibration?'Corrected standing':pose?.id==='canonical'?'Fused neutral standing':'Original posed standing')+' · '+(trial.height_m/basis()).toFixed(5)+'×'+(pose?.id==='canonical'?' for canonical body.':' for original reconstructions.'):'Standing calibration unavailable.';
   $('measurementNote').textContent=(showingSource?'Source comparison · ':state.metric&&basis()?'Metric preview · ':'Raw glTF units · ')+'Posed mesh bounds, not anatomical measurements. Grid: 10 cm.';
   const c=model.current.gap,clear=$('clearance');
   clear.textContent=c===null?'—':cm(Math.abs(c)<.0005?0:c);
@@ -213,7 +213,7 @@ function button(label,detail,active,fn){
 }
 function refreshLists(){
   $('trialList').replaceChildren(...catalogData.trials.map(t=>button(t.id,t.models.length+' pose'+(t.models.length===1?'':'s')+' · '+cm(t.height_m),t.id===trial?.id,()=>{if(t.id!==trial?.id&&canLeave())selectTrial(t)})));
-  $('poseList').replaceChildren(...(trial?.models||[]).map(p=>button(caps(p.id),(p.bytes/1048576).toFixed(1)+' MB',p.id===pose?.id,()=>{if(p.id!==pose?.id&&canLeave())choosePose(p)})));
+  $('poseList').replaceChildren(...(trial?.models||[]).map(p=>button(p.label||caps(p.id),(p.bytes/1048576).toFixed(1)+' MB',p.id===pose?.id,()=>{if(p.id!==pose?.id&&canLeave())choosePose(p)})));
 }
 function showReference(ref){
   selectedReference=ref;
@@ -290,8 +290,8 @@ function syncControls(){
   for(const id of ['saveRevision','exportGLB','resetAlignment','pitchMinus','pitchPlus','baseSource','baseDefault','resetAll','jointSearch','jointSelect','resetJoints','supportHeight','xray'])$(id).disabled=!editable;
   $('compare').disabled=!ready;$('compare').textContent=showingSource?'Show edited':'Show source';$('compare').classList.toggle('selected',showingSource);
   $('metric').disabled=!editable||!basis();
-  $('calibrate').disabled=!editable||pose?.id!=='standing';
-  $('resetCalibration').disabled=!editable||pose?.id!=='standing'||!labData?.calibration;
+  $('calibrate').disabled=!editable||!['standing','canonical'].includes(pose?.id);
+  $('resetCalibration').disabled=!editable||!['standing','canonical'].includes(pose?.id)||!labData?.calibration;
   $('loadCalibrationPose').disabled=$('resetCalibration').disabled;
   $('snap').disabled=!editable||state?.support.mode==='none';
   $('resetJoint').disabled=!editable||activeJoint<0;
@@ -380,24 +380,24 @@ $('saveForm').onsubmit=e=>{
   });
 };
 $('calibrate').onclick=()=>{
-  if(!model||showingSource||pose.id!=='standing')return;
+  if(!model||showingSource||!['standing','canonical'].includes(pose.id))return;
   const s=factor(),dims=model.current.bounds.getSize(new THREE.Vector3()).divideScalar(s);
   if(dims.y<=Math.max(dims.x,dims.z)){message('The standing pose is not plausibly upright.',true);return}
-  if(!confirm('Use this corrected standing vertical height ('+cm(dims.y)+') to set the shared scale for ALL poses in this trial? Confirm the head, spine and knees are in a natural upright stance.'))return;
+  if(!confirm('Use this corrected standing vertical height ('+cm(dims.y)+') to set the scale for '+(pose.id==='canonical'?'the canonical body':'the original reconstructions')+'? Confirm the head, spine and knees are in a natural upright stance.'))return;
   saveOperation(async()=>{
     const data=await labRequest({action:'calibration',confirmed:true,raw_extents_m:dims.toArray()});
     labData.calibration=data.calibration;state.metric=true;setDirty(true);apply({fit:true});message('Shared height calibration saved. Save a pose revision to retain this standing correction.');
   });
 };
 $('loadCalibrationPose').onclick=()=>{
-  if(!model||!labData?.calibration||pose.id!=='standing'||!canLeave())return;
+  if(!model||!labData?.calibration||!['standing','canonical'].includes(pose.id)||!canLeave())return;
   const saved=copy(labData.calibration.state);
   if(!saved||Object.keys(saved.joints||{}).some(i=>!model.bones[Number(i)])){message('Calibration posture does not match this rig.',true);return}
   state=saved;model.rig=state.rig??R.detectRig(model.bones);refreshMapping();state.metric=true;loadedRevision=null;setDirty(true);syncControls();refreshJointList();refreshRevisions();apply({fit:true});
   message('Loaded the standing posture used for shared calibration.');
 };
 $('resetCalibration').onclick=()=>{
-  if(!model||!confirm('Reset the shared scale to the original reconstructed standing height for all poses?'))return;
+  if(!model||!confirm('Reset to the unedited standing height for '+(pose.id==='canonical'?'the canonical body':'the original reconstructions')+'?'))return;
   saveOperation(async()=>{await labRequest({action:'reset_calibration'});labData.calibration=null;state.metric=true;setDirty(true);apply({fit:true});message('Original height basis restored.')});
 };
 $('exportGLB').onclick=()=>saveOperation(async()=>{
@@ -423,8 +423,8 @@ async function choosePose(p){
   pose=p;const token=++selection,activeTrial=trial;
   state=null;labData=null;history=[];future=[];loadedRevision=null;showingSource=false;activeJoint=-1;mappingRole=null;$('rigReportText').hidden=true;$('rigReport').textContent='Copy rig diagnostics';setDirty(false);
   refreshLists();references();removeModel();syncControls();refreshRevisions();message();
-  $('title').textContent=trial.id+' · '+caps(p.id);$('subtitle').textContent='Loading posed body geometry…';
-  $('poseInfo').textContent=caps(p.id);$('fileSize').textContent=(p.bytes/1048576).toFixed(1)+' MB';
+  $('title').textContent=trial.id+' · '+(p.label||caps(p.id));$('subtitle').textContent='Loading posed body geometry…';
+  $('poseInfo').textContent=p.label||caps(p.id);$('fileSize').textContent=(p.bytes/1048576).toFixed(1)+' MB';
   ['dimX','dimY','dimZ','joints','scale','clearance','heightBasis'].forEach(id=>$(id).textContent='—');
   status('Loading '+p.id+' model…','Decoding and evaluating the skinned geometry locally.');
   let data=null;
@@ -432,8 +432,9 @@ async function choosePose(p){
     const resp=await fetch('/api/character-lab?'+new URLSearchParams({trial:activeTrial.id,pose:p.id}));
     const lab=await resp.json();if(!resp.ok)throw Error(lab.error||'Lab configuration unavailable');
     data=await readModel(p);if(token!==selection){dispose(data.root);return}
-    if(p.id==='standing')standingBounds=data.raw.y>Math.max(data.raw.x,data.raw.z)?data.raw.clone():null;
-    else if(!standingBounds){
+    if(['standing','canonical'].includes(p.id))standingBounds=data.raw.y>Math.max(data.raw.x,data.raw.z)?data.raw.clone():null;
+    else {
+      standingBounds=null;
       const stand=activeTrial.models.find(x=>x.id==='standing');
       if(stand){
         try{
@@ -464,7 +465,7 @@ async function choosePose(p){
 }
 function selectTrial(t){
   trial=t;standingBounds=null;$('height').textContent=cm(t.height_m);$('rawHeight').textContent='—';
-  choosePose(t.models.find(p=>p.id==='standing')||t.models[0]);
+  choosePose(t.models.find(p=>p.id===t.preferred_pose)||t.models.find(p=>p.id==='standing')||t.models[0]);
 }
 async function refreshCatalog(){
   if(!canLeave())return;

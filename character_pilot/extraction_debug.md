@@ -95,5 +95,19 @@ coronal/sagittal inclination, shoulder and ankle height differences,
 approximate left/right sole clearance and scale factor. These are model
 diagnostics, not clinical measurements. Calibrated GLB is for evaluation;
 D never replaces the trial's standing GLB or adjusts Character Lab saved
-calibration/pose data. Once visually validated, integrating the chosen
-neutral rig into the character acquisition workflow is a separate step.
+calibration/pose data.
+
+### Adopt the validated standing body
+
+Open the completed Batch D history entry and choose **Use as canonical body**.
+This explicitly copies the verified **unscaled** fused GLB into the private
+trial's `canonical/<sha256>.glb` and atomically updates `canonical.json`.
+Character Lab opens Canonical standing by default after refreshing its
+catalog. The known height is applied once, using the fused standing mesh;
+manual canonical recalibration is independent of the original standing/prone
+calibration. Original reconstructions and revisions remain selectable and
+unchanged. A different adoption retains previous content-addressed GLBs;
+revisions from a different canonical source are marked stale, not silently
+retargeted. Nothing is uploaded to a worker or committed to Git.
+Use the existing pose library on the canonical rig to explore poses; legacy
+prone and other extracted poses are not automatically transferred to it.

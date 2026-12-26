@@ -61,13 +61,21 @@ function listRuns(){
  const open=new Set([...$('runs').querySelectorAll('details[open]')].map(d=>d.dataset.id));
  $('runs').replaceChildren();
  for(const r of data.runs.filter(r=>r.trial===trial()?.id)){
-  const detail=el('details');detail.dataset.id=r.id;detail.open=open.has(r.id)||r.id===data.active;
+  const detail=el('details');detail.dataset.id=r.id;detail.open=open.has(r.id)||r.id===data.active||(!open.size&&r.batch==='neutral'&&r.id===data.runs.find(x=>x.trial===r.trial&&x.batch==='neutral')?.id);
   detail.append(el('summary',r.batch.toUpperCase()+' · '+new Date(r.created*1000).toLocaleString()+' · '+r.status+' · '+r.candidates.filter(c=>c.status==='completed').length+'/'+r.candidates.length));
   if(r.diagnostics){
    const d=r.diagnostics,cm=x=>(x*100).toFixed(1)+' cm',deg=x=>x.toFixed(1)+'°';
    const p=el('p','Height: '+cm(d.front.height_m)+' → '+cm(d.corrected.height_m)+' → '+cm(d.calibrated.height_m)+' · head forward: '+cm(d.front.head_forward_m)+' → '+cm(d.corrected.head_forward_m)+' · lateral: '+deg(d.front.coronal_deg)+' → '+deg(d.corrected.coronal_deg)+' · scale '+d.scale_factor.toFixed(5)+'×');p.className='muted';detail.append(p);
    detail.append(el('p','Sole clearance (unscaled, left/right): '+d.corrected.sole_clearance_m.map(x=>x==null?'n/a':(x*1000).toFixed(1)+' mm').join(' / ')));
    for(const w of d.warnings??[]){const p=el('p',w);p.className='hint';detail.append(p)}
+  }
+  if(r.batch==='neutral'&&r.status==='completed'){
+   const adopted=trial()?.canonical?.run_id===r.id;
+   const btn=el('button',adopted?'Canonical body selected':'Use as canonical body');
+   btn.disabled=adopted||!!data.active;
+   btn.onclick=()=>{if(confirm('Use the unscaled fused standing body in Character Lab? Original reconstructions and saved revisions remain intact.'))submit({action:'adopt',id:r.id,trial:r.trial,confirmed:true})};
+   detail.append(btn);
+   if(adopted){const link=el('a',' Open Character Lab');link.href='/characters';detail.append(link)}
   }
   if(r.error){const p=el('p',r.error);p.className='error';detail.append(p)}
   if(r.prompt_id)detail.append(el('p','Prompt: '+r.prompt_id));
@@ -92,7 +100,7 @@ async function refresh(){
 }
 async function submit(payload){
  if(busy)return;busy=true;validate();$('error').textContent='';
- try{const res=await fetch('/api/extraction-debug',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const j=await res.json();if(!res.ok)throw Error(j.error??res.statusText);if(payload.batch==='neutral')lastNeutral=j.id;await refresh()}
+ try{const res=await fetch('/api/extraction-debug',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const j=await res.json();if(!res.ok)throw Error(j.error??res.statusText);if(payload.batch==='neutral')lastNeutral=j.id;await refresh();if(payload.action==='adopt')$('status').textContent='Canonical body saved locally.'}
  catch(e){$('error').textContent=e.message}finally{busy=false;validate()}
 }
 $('trial').onchange=()=>{setupRefs();listResults();listRuns()};$('batch').onchange=validate;$('neutralPair').onchange=validate;
