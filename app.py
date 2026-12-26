@@ -16,6 +16,7 @@ def parse(argv=None):
     p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8766)
     p.add_argument('--data',type=Path,default=P.default_data())
     p.add_argument('--character-data',type=Path,default=C.default_root(),help='Local character pilot trial and reference root')
+    p.add_argument('--extraction-debug',action='store_true',default=os.environ.get('FRAME_STUDIO_EXTRACTION_DEBUG','').lower() in ('1','true','yes'),help='Enable temporary SAM3D extraction comparisons')
     p.add_argument('--import-project',type=Path,help='Import v0.1 ZIP or extracted project and exit')
     p.add_argument('--comfy-url',default=os.environ.get('FRAME_STUDIO_COMFY_URL','http://127.0.0.1:47960'))
     p.add_argument('--blender',default=os.environ.get('BLENDER','blender'))
@@ -56,6 +57,11 @@ class Studio:
                 if j.get('prompt_id'): j['status']='Queued'
                 else:j['status']='Interrupted';j['error']='Local service stopped before a confirmed Comfy submission; review logs and retry.'
         self.save()
+        self.extraction_debug=None
+        if getattr(args,'extraction_debug',False):
+            from extraction_debug import Debug
+            self.extraction_debug=Debug(args.character_data,args.comfy_url,
+                args.vcp_snapshot.public() if args.vcp_snapshot else None)
         if start:threading.Thread(target=self.work,daemon=True).start()
     def save(self):E.dump(self.path,self.state)
     def snapshot(self):
@@ -179,6 +185,17 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed_host():return self.reply(403,{'error':'Untrusted HTTP Host'})
         path=urlsplit(self.path).path
         if path=='/':return self.file(E.ROOT/'static/index.html')
+        debug=getattr(self.studio,'extraction_debug',None)
+        if debug:
+            if path=='/extraction-debug':return self.file(E.ROOT/'static/extraction-debug.html')
+            if path=='/extraction-debug.js':return self.file(E.ROOT/'static/extraction-debug.js')
+            if path=='/api/extraction-debug':return self.reply(200,debug.catalog())
+            if path.startswith('/extraction-assets/'):
+                parts=unquote(path).split('/')
+                if len(parts)==4:
+                    p=debug.asset(parts[2],parts[3])
+                    if p:return self.file(p)
+                return self.reply(404,{'error':'Debug asset not found'})
         if path=='/characters':return self.file(E.ROOT/'static/characters.html')
         if path=='/character-stance.js':return self.file(E.ROOT/'static/character-stance.js')
         if path=='/character-rig.js':return self.file(E.ROOT/'static/character-rig.js')
@@ -223,6 +240,10 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=32*1024*1024:raise ValueError('Invalid body length')
             b=json.loads(self.rfile.read(n));path=urlsplit(self.path).path
+            if path=='/api/extraction-debug':
+                debug=getattr(self.studio,'extraction_debug',None)
+                if debug:return self.reply(200,debug.action(b))
+                return self.reply(404,{'error':'Extraction debug disabled'})
             if path=='/api/character-lab':return self.reply(200,L.save(self.studio.args.character_data.expanduser(),b))
             if path=='/api/shots':self.studio.shots(b['shots'])
             elif path=='/api/staged':return self.reply(200,self.studio.reconcile(b['jobs']))

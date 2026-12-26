@@ -9,7 +9,7 @@
 </head>
 <body>
 <header class="topbar"><a class="brand" href="/"><span class="logo"></span>Frame Studio</a>
-<nav aria-label="Workspace"><a href="/">Camera explorer</a><a href="/#queue">Render queue</a><a class="active" href="/characters" aria-current="page">Character Lab</a></nav>
+<nav aria-label="Workspace"><a href="/">Camera explorer</a><a href="/#queue">Render queue</a><a class="active" href="/characters" aria-current="page">Character Lab</a><a id="debugLink" href="/extraction-debug" hidden>Extraction Debug</a></nav>
 <div class="local"><span></span> Local workspace</div></header>
 <div class="workspace">
 <aside class="library">
@@ -124,6 +124,7 @@
 </div>
 <dialog id="photoDialog"><button id="closePhoto">Close ×</button><img id="largePhoto" alt="Enlarged reference photograph"></dialog>
 <dialog id="saveDialog"><form id="saveForm"><h2>Save pose revision</h2><label class="field-title" for="revisionName">Revision name</label><input class="wide" id="revisionName" maxlength="100" required><p class="hint">Saves alignment, joint offsets and surface settings in the trial directory, not in Git.</p><div class="dialog-actions"><button type="button" id="cancelSave">Cancel</button><button class="primary" type="submit" id="confirmSave">Save revision</button></div></form></dialog>
+<script>fetch("/api/extraction-debug").then(r=>{if(r.ok)document.getElementById("debugLink").hidden=false}).catch(()=>{});</script>
 <script type="module">
 import('/character-viewer.js').catch(e=>{
  const box=document.getElementById('empty');

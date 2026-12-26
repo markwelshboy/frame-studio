@@ -230,3 +230,6 @@ The app binds to loopback and has no multi-user authentication. Do not expose pu
 
 Camera calibration, exact-ratio sizing, state/restart behavior, upload/submit/download graph construction and v0.1 project migration are tested using synthetic local fixtures and a mock ComfyUI API. Earlier development exercised a real CPU Blender non-square render. The inline UI regression checks can be run with `node tests/test_ui.js` (Node.js, no browser or private project assets required). They exercise resolution changes, completed-row promotion availability, the saved-image viewer and render-version selection. A real high-resolution Qwen render on the pod remains the integration acceptance test.
 
+## Optional extraction diagnostics
+
+For controlled SAM3D Body viewpoint, FoV and shape-fitting comparisons, see [Extraction Debug](character_pilot/extraction_debug.md). This temporary view is off by default; add `--extraction-debug` to your normal launch only while diagnosing character extraction.
