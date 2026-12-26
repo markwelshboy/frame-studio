@@ -8,7 +8,13 @@ from urllib.parse import quote
 
 TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp"}
-POSES = ("canonical", "standing", "prone", "poseography")
+DRIVER_POSES = ("prone", "poseography")
+TRANSFER_POSES = tuple("canonical-" + p for p in DRIVER_POSES)
+POSES = ("canonical", *TRANSFER_POSES, "standing", *DRIVER_POSES)
+
+
+def canonical_family(pose):
+    return pose == "canonical" or pose in TRANSFER_POSES
 VENDOR_ROOT = Path(__file__).resolve().parent / "character_pilot/viewer/node_modules/three"
 
 
@@ -89,6 +95,31 @@ def trial_catalog(root, name):
             models.append({"id": pose, "label": "Canonical standing", "url": register(key, glb),
                            "bytes": glb.stat().st_size, "driver": driver})
             assets["mesh-canonical"] = glb
+            continue
+        if pose in TRANSFER_POSES:
+            if canonical is None:
+                continue
+            source = pose.removeprefix("canonical-")
+            transfers = trial / "pose_transfers"
+            pointer = transfers / (source + ".json")
+            try:
+                if transfers.is_symlink() or pointer.is_symlink() or pointer.stat().st_size > 65536:
+                    continue
+                record = json.loads(pointer.read_text())
+                sha = record["sha256"]
+                if (record["schema"] != 1 or record["canonical_sha256"] != canonical["sha256"]
+                        or record["driver_pose"] != source or not re.fullmatch(r"[a-f0-9]{64}", sha)):
+                    continue
+                path = transfers / (sha + ".glb")
+                glb = contained_file(trial, path, {".glb"})
+                if not glb or path.is_symlink():
+                    continue
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            driver = ref_image(drivers.get(source), "driver-" + pose, source.title() + " driver")
+            models.append({"id": pose, "label": "Canonical · " + source.title(), "url": register("mesh-" + pose + "-" + sha, glb),
+                           "bytes": glb.stat().st_size, "driver": driver, "transfer": record})
+            assets["mesh-" + pose] = glb
             continue
         glb = contained_file(root, trial / (pose + ".glb"), {".glb"})
         if glb is None:

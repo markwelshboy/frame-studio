@@ -111,3 +111,31 @@ revisions from a different canonical source are marked stale, not silently
 retargeted. Nothing is uploaded to a worker or committed to Git.
 Use the existing pose library on the canonical rig to explore poses; legacy
 prone and other extracted poses are not automatically transferred to it.
+
+### Transfer extracted poses onto the canonical body
+
+After adopting a canonical body, return to Character Lab. Under
+**Reconstruction**, select a local Prone (or native MHR Poseography) driver
+and click **Transfer to canonical body**. This also works with Extraction
+Debug disabled, and does not need a pod.
+
+The result is a separate **Canonical · Prone** (or Poseography) entry.
+It can be inspected from all views, edited, saved as a revision, or exported
+as a GLB. The source reconstruction remains selectable for comparison.
+Transfer uses each driver bone's world rotation relative to its bind axes,
+then expresses it in the canonical bone's bind axes and parent frame.
+All bone offsets, skin weights, mesh/morph data, and canonical calibration
+are retained. The result keeps driver orientation (including any
+perspective-induced slope), but is centered and grounded using the evaluated
+mesh rather than the original camera translation. It is not yet a surface
+contact or cloth/body deformation solve; inspect it before using Place/Stance.
+Existing canonical morph weights are retained, not recomputed for new poses.
+
+Only matching native, unscaled 127-bone MHR GLBs are supported at this
+stage. Generic SMPL/SMPL-X or other skeletons require a separate retargeter.
+The local trial's `pose_transfers` folder contains content-addressed GLBs
+and provenance pointers for each driver; original GLBs and revisions are
+never overwritten. When adopting a different canonical body, regenerate
+transfers; the old files stay on disk. If the driver changes, click Transfer
+again; revisions of a previous output become stale instead of silently
+binding to changed geometry.

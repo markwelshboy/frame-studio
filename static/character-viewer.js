@@ -28,6 +28,7 @@ for(const [divs,col,y] of [[40,0x343d49,-.002],[8,0x566570,-.001]]){
 }
 scene.add(grid);
 const loader=new GLTFLoader(),caps=s=>s.charAt(0).toUpperCase()+s.slice(1);
+const canonicalFamily=id=>id==='canonical'||id?.startsWith('canonical-');
 const cm=n=>Number.isFinite(n)?(n*100).toFixed(1)+' cm':'—';
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const rounded=(n,d=4)=>Number(n.toFixed(d));
@@ -133,7 +134,7 @@ function updateMeasurement(){
   $('scale').textContent=s.toFixed(5)+'×';$('joints').textContent=model.bones.length;
   $('rawHeight').textContent=standingBounds?cm(standingBounds.y):'—';
   $('heightBasis').textContent=basis()?cm(basis()):'—';
-  $('scaleNote').textContent=basis()?(labData?.calibration?'Corrected standing':pose?.id==='canonical'?'Fused neutral standing':'Original posed standing')+' · '+(trial.height_m/basis()).toFixed(5)+'×'+(pose?.id==='canonical'?' for canonical body.':' for original reconstructions.'):'Standing calibration unavailable.';
+  $('scaleNote').textContent=basis()?(labData?.calibration?'Corrected standing':canonicalFamily(pose?.id)?'Fused neutral standing':'Original posed standing')+' · '+(trial.height_m/basis()).toFixed(5)+'×'+(canonicalFamily(pose?.id)?' for canonical body.':' for original reconstructions.'):'Standing calibration unavailable.';
   $('measurementNote').textContent=(showingSource?'Source comparison · ':state.metric&&basis()?'Metric preview · ':'Raw glTF units · ')+'Posed mesh bounds, not anatomical measurements. Grid: 10 cm.';
   const c=model.current.gap,clear=$('clearance');
   clear.textContent=c===null?'—':cm(Math.abs(c)<.0005?0:c);
@@ -215,6 +216,16 @@ function refreshLists(){
   $('trialList').replaceChildren(...catalogData.trials.map(t=>button(t.id,t.models.length+' pose'+(t.models.length===1?'':'s')+' · '+cm(t.height_m),t.id===trial?.id,()=>{if(t.id!==trial?.id&&canLeave())selectTrial(t)})));
   $('poseList').replaceChildren(...(trial?.models||[]).map(p=>button(p.label||caps(p.id),(p.bytes/1048576).toFixed(1)+' MB',p.id===pose?.id,()=>{if(p.id!==pose?.id&&canLeave())choosePose(p)})));
 }
+function refreshTransfer(){
+  const drivers=(trial?.models||[]).filter(p=>['prone','poseography'].includes(p.id));
+  const panel=$('transferPanel'),select=$('transferDriver'),old=select.value;
+  panel.hidden=!trial?.canonical||!drivers.length;
+  select.replaceChildren(...drivers.map(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=p.label||caps(p.id);return o}));
+  if(drivers.some(p=>p.id===old))select.value=old;
+  else if(drivers.some(p=>p.id===pose?.id))select.value=pose.id;
+  $('transferNote').textContent=pose?.transfer?'Transferred pose · original character dimensions retained. Inspect alignment before placement.':'Uses driver joint rotations, not its body shape.';
+  $('transferPose').disabled=panel.hidden||!model||saving;
+}
 function showReference(ref){
   selectedReference=ref;
   $('refImage').hidden=!ref;$('refEmpty').hidden=!!ref;$('refOpen').disabled=!ref;
@@ -287,6 +298,7 @@ const jointInputs=fieldset('jointFields',['Local X','Local Y','Local Z'],5,-180,
 }));
 function syncControls(){
   const ready=!!model&&!saving,editable=ready&&!showingSource;
+  $('transferPose').disabled=!ready||!trial?.canonical||!$('transferDriver').value;
   for(const id of ['saveRevision','exportGLB','resetAlignment','pitchMinus','pitchPlus','baseSource','baseDefault','resetAll','jointSearch','jointSelect','resetJoints','supportHeight','xray'])$(id).disabled=!editable;
   $('compare').disabled=!ready;$('compare').textContent=showingSource?'Show edited':'Show source';$('compare').classList.toggle('selected',showingSource);
   $('metric').disabled=!editable||!basis();
@@ -422,7 +434,7 @@ $('exportGLB').onclick=()=>saveOperation(async()=>{
 async function choosePose(p){
   pose=p;const token=++selection,activeTrial=trial;
   state=null;labData=null;history=[];future=[];loadedRevision=null;showingSource=false;activeJoint=-1;mappingRole=null;$('rigReportText').hidden=true;$('rigReport').textContent='Copy rig diagnostics';setDirty(false);
-  refreshLists();references();removeModel();syncControls();refreshRevisions();message();
+  refreshLists();refreshTransfer();references();removeModel();syncControls();refreshRevisions();message();
   $('title').textContent=trial.id+' · '+(p.label||caps(p.id));$('subtitle').textContent='Loading posed body geometry…';
   $('poseInfo').textContent=p.label||caps(p.id);$('fileSize').textContent=(p.bytes/1048576).toFixed(1)+' MB';
   ['dimX','dimY','dimZ','joints','scale','clearance','heightBasis'].forEach(id=>$(id).textContent='—');
@@ -435,7 +447,7 @@ async function choosePose(p){
     if(['standing','canonical'].includes(p.id))standingBounds=data.raw.y>Math.max(data.raw.x,data.raw.z)?data.raw.clone():null;
     else {
       standingBounds=null;
-      const stand=activeTrial.models.find(x=>x.id==='standing');
+      const stand=activeTrial.models.find(x=>x.id===(canonicalFamily(p.id)?'canonical':'standing'));
       if(stand){
         try{
           const d=await readModel(stand);
@@ -473,11 +485,29 @@ async function refreshCatalog(){
     const res=await fetch('/api/characters');if(!res.ok)throw Error('Catalog unavailable');
     catalogData=await res.json();$('root').textContent=catalogData.root;
     $('catalogMessage').textContent=catalogData.skipped.map(t=>t.name+': '+t.error).join(' · ');
-    if(!catalogData.trials.length){++selection;removeModel();trial=pose=null;state=null;setDirty(false);refreshLists();references();syncControls();status('No character trials found','Put trial directories containing manifest.json and GLBs under the displayed root.');return}
+    if(!catalogData.trials.length){++selection;removeModel();trial=pose=null;state=null;setDirty(false);refreshLists();refreshTransfer();references();syncControls();status('No character trials found','Put trial directories containing manifest.json and GLBs under the displayed root.');return}
     selectTrial(catalogData.trials.find(t=>t.id===trial?.id)||catalogData.trials.at(-1));
   }catch(e){status('Could not read local trials',e.message)}
 }
 $('refresh').onclick=refreshCatalog;
+$('transferPose').onclick=()=>{
+  if(!model||!trial?.canonical||!canLeave())return;
+  const driver_pose=$('transferDriver').value;
+  if(!driver_pose)return;
+  saveOperation(async()=>{
+    $('transferNote').textContent='Transferring joint rotations locally…';
+    try{
+      const result=await labRequest({action:'transfer_pose',driver_pose,canonical_sha256:trial.canonical.sha256});
+      const res=await fetch('/api/characters');if(!res.ok)throw Error('Pose saved; refresh the trial catalog.');
+      catalogData=await res.json();
+      trial=catalogData.trials.find(t=>t.id===trial.id);
+      const next=trial.models.find(p=>p.id===result.pose);
+      if(!next)throw Error('Transferred pose is not available in the catalog.');
+      await choosePose(next);
+      message('Transferred '+caps(driver_pose)+' onto the canonical body. Driver orientation retained; use Place / Stance to refine contact.');
+    }catch(e){$('transferNote').textContent=e.message;throw e}
+  });
+};
 for(const id of ['mesh','skeleton','grid'])$(id).onchange=showDisplay;
 for(const id of ['wire','solid'])$(id).onclick=()=>{$('wire').classList.toggle('selected',id==='wire');$('solid').classList.toggle('selected',id==='solid');showDisplay()};
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));

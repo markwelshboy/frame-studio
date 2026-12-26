@@ -107,7 +107,7 @@ def context(root, trial, pose):
     directory = root.resolve() / trial / "character_lab"
     if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
         raise ValueError("Invalid character lab directory")
-    return entry, glb, directory, assets.get("mesh-canonical" if pose == "canonical" else "mesh-standing")
+    return entry, glb, directory, assets.get("mesh-canonical" if C.canonical_family(pose) else "mesh-standing")
 
 
 def checksum(path):
@@ -216,7 +216,7 @@ def get(root, trial, pose, project=None):
     entry, glb, directory, standing = context(root, trial, pose)
     source = checksum(glb)
     stand_sha = source if pose in {"standing", "canonical"} else checksum(standing)
-    calibration = read_json(directory / ("canonical-calibration.json" if pose == "canonical" else "calibration.json"))
+    calibration = read_json(directory / ("canonical-calibration.json" if C.canonical_family(pose) else "calibration.json"))
     if calibration and (calibration.get("standing_sha256") != stand_sha or calibration.get("target_height_m") != entry["height_m"]):
         calibration = None
     if calibration:
@@ -245,6 +245,49 @@ def get(root, trial, pose, project=None):
             "table": table_dimensions(project), "presets": list_presets(root)}
 
 
+def transfer_pose(root, entry, assets, b):
+    from character_pilot.pose_transfer import transfer
+    driver_pose = b.get("driver_pose")
+    if driver_pose not in C.DRIVER_POSES:
+        raise ValueError("Select a native MHR pose driver")
+    canonical = entry.get("canonical")
+    target_path = assets.get("mesh-canonical")
+    driver_path = assets.get("mesh-" + driver_pose)
+    if not canonical or not target_path or not driver_path:
+        raise ValueError("Adopt a canonical standing body and obtain a pose reconstruction first")
+    target, driver = target_path.read_bytes(), driver_path.read_bytes()
+    target_sha = hashlib.sha256(target).hexdigest()
+    driver_sha = hashlib.sha256(driver).hexdigest()
+    if target_sha != canonical["sha256"] or target_sha != b.get("canonical_sha256"):
+        raise ValueError("Canonical body changed; refresh Character Lab")
+    result, report = transfer(target, driver)
+    sha = hashlib.sha256(result).hexdigest()
+    directory = root.resolve() / entry["id"] / "pose_transfers"
+    pointer = directory / (driver_pose + ".json")
+    if directory.is_symlink() or pointer.is_symlink():
+        raise ValueError("Unsafe pose transfer path")
+    directory.mkdir(exist_ok=True)
+    dest = directory / (sha + ".glb")
+    if dest.is_symlink():
+        raise ValueError("Unsafe transferred asset")
+    if dest.exists():
+        if checksum(dest) != sha:
+            raise ValueError("Transferred asset checksum changed")
+    else:
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as f:
+            tmp = Path(f.name)
+            try:
+                f.write(result); f.flush(); os.fsync(f.fileno())
+                os.replace(tmp, dest)
+            finally:
+                tmp.unlink(missing_ok=True)
+    record = {"schema": 1, "sha256": sha, "canonical_sha256": target_sha,
+              "driver_sha256": driver_sha, "driver_pose": driver_pose,
+              "created": datetime.now(timezone.utc).isoformat(), "diagnostics": report}
+    atomic(pointer, record)
+    return {"transfer": record, "pose": "canonical-" + driver_pose}
+
+
 def save(root, b):
     trial, pose = b["trial"], b["pose"]
     entry, glb, directory, _ = context(root, trial, pose)
@@ -252,6 +295,9 @@ def save(root, b):
     if source != b.get("source_sha256"):
         raise ValueError("Source GLB has changed; reload the trial before saving")
     action = b["action"]
+    if action == "transfer_pose":
+        entry, assets = C.trial_catalog(root, trial)
+        return transfer_pose(root, entry, assets, b)
     state = validate_state(b["state"])
     now = datetime.now(timezone.utc).isoformat()
     if action == "preset":
@@ -285,11 +331,11 @@ def save(root, b):
         data = {"schema": SCHEMA, "created": now, "standing_sha256": source,
                 "target_height_m": entry["height_m"], "raw_height_m": height,
                 "raw_extents_m": dims, "scale_factor": entry["height_m"] / height, "state": state}
-        atomic(directory / ("canonical-calibration.json" if pose == "canonical" else "calibration.json"), data)
+        atomic(directory / ("canonical-calibration.json" if C.canonical_family(pose) else "calibration.json"), data)
         return {"calibration": data}
     if action == "reset_calibration":
         if pose not in {"standing", "canonical"}:
             raise ValueError("Reset calibration from standing")
-        (directory / ("canonical-calibration.json" if pose == "canonical" else "calibration.json")).unlink(missing_ok=True)
+        (directory / ("canonical-calibration.json" if C.canonical_family(pose) else "calibration.json")).unlink(missing_ok=True)
         return {"calibration": None}
     raise ValueError("Unknown Character Lab action")
