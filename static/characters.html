@@ -51,7 +51,7 @@
       <div class="seg gap"><button id="pinControl">Pin / unpin</button><button id="clearPins">Clear pins</button></div>
       <button id="copyMirror" class="wide gap">Copy limb to opposite side</button><p id="pinNote" class="hint"></p><p class="hint">Drag teal hands/feet to move a limb; elbows/knees steer the bend. Drag empty space to orbit. Rotation buttons work in anatomical axes. Pins hold hands/feet during semantic posing, not global placement.</p>
     </div>
-    <div class="section"><details><summary>Rig mapping / joint assignment</summary><p class="hint">Verify names on a new rig. Select the anatomical joint for each role. Unmapped controls are disabled.</p><div id="rigMapping"></div><button id="autoMap" class="wide gap">Auto-map names</button></details></div>
+    <div class="section"><details id="mappingDetails"><summary>Rig mapping / joint assignment</summary><p class="hint">Known rigs map automatically. Click a role to locate its joint or pick another directly in the viewport.</p><button id="autoMap" class="wide gap">Auto-map rig</button><div id="mappingPick" hidden><p id="mappingCandidate" class="hint"></p><div class="seg gap"><button id="assignJoint">Assign selected</button><button id="closePick">Done</button></div></div><div id="rigMapping"></div></details></div>
   </div>
   <div id="panel-align" class="inspector-page" hidden>
     <div class="section"><div class="row"><h2>Global alignment</h2><button id="resetAlignment" disabled class="small">Reset</button></div>

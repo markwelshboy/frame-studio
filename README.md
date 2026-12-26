@@ -79,8 +79,9 @@ containing `manifest.json` and `standing.glb`, `prone.glb`, and/or
 
 ### Character Lab V2 — pose, library and placement
 
-* **Pose** is the default inspector. Verify automatic anatomical name mapping
-  under Rig mapping; unrecognised MHR names require manual assignment. Mapping
+* **Pose** is the default inspector. SAM3D Body MHR (127 joints) maps automatically using native joint indices and
+  verified hierarchy, including ComfyUI numbered GLBs. Other rigs use name matching.
+  Click any role under Rig mapping to locate its joint or select another in the viewport. Mapping
   is retained in saved revisions. Drag wrist/ankle points for two-link IK, or
   elbows/knees to steer their bend plane. The solver preserves segment lengths
   and applies an approximate flexion range; it is not a full-body anatomical

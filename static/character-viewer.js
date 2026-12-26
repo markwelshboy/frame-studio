@@ -11,7 +11,7 @@ const $=id=>document.getElementById(id);
 let catalogData,trial,pose,model,standingBounds,selection=0,selectedReference=null;
 let view='orbit',camera,controls,orthoHalf=1,helper,markers,table,labData,state,activeJoint=-1;
 let activePanel='pose',showingSource=false,dirty=false,loadedRevision=null,saving=false;
-let history=[],future=[],bodyMarkers,drag=null,stanceViz=null,stanceReport=null;
+let history=[],future=[],bodyMarkers,drag=null,stanceViz=null,stanceReport=null,mappingRole=null;
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x181d25);
 const renderer=new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
@@ -61,6 +61,7 @@ function removeModel(){
   if(markers){scene.remove(markers);dispose(markers);markers=null}
   if(table){scene.remove(table);dispose(table);table=null}
   if(model){scene.remove(model.group);dispose(model.group);model=null}
+  $('rigMapping').replaceChildren();
   render();
 }
 function checkGLB(buffer){
@@ -98,9 +99,9 @@ function sourceState(){
 }
 function showDisplay(){
   if(model)model.skins.forEach(m=>{m.visible=$('mesh').checked;for(const mat of [].concat(m.material)){mat.wireframe=$('wire').classList.contains('selected');mat.needsUpdate=true}});
-  if(helper)helper.visible=$('skeleton').checked||activePanel==='joint';
-  if(markers)markers.visible=activePanel==='joint'&&!showingSource;
-  if(bodyMarkers)bodyMarkers.visible=activePanel==='pose'&&!showingSource;
+  if(helper)helper.visible=$('skeleton').checked||activePanel==='joint'||(activePanel==='pose'&&!!mappingRole&&!showingSource);
+  if(markers)markers.visible=(activePanel==='joint'||(activePanel==='pose'&&!!mappingRole))&&!showingSource;
+  if(bodyMarkers)bodyMarkers.visible=activePanel==='pose'&&!showingSource&&!mappingRole;
   grid.visible=$('grid').checked;render();
 }
 function updateMarkers(){
@@ -241,7 +242,7 @@ function setDirty(value){
 }
 function canLeave(){return !saving&&(!dirty||confirm('Discard unsaved Character Lab edits?'))}
 window.addEventListener('beforeunload',e=>{if(dirty||saving){e.preventDefault();e.returnValue=''}});
-function boneLabel(i){const n=model?.bones[i]?.name;return (n||'Joint')+' · '+i}
+function boneLabel(i){const n=model?.bones[i]?.name,a=R.anatomicalName(model?.profile,i);return (a&&a!==n?a+' · '+n:n||'Joint')+' · '+i}
 function refreshJointList(){
   const q=$('jointSearch').value.trim().toLowerCase(),options=[];
   if(model)model.bones.forEach((b,i)=>{
@@ -256,6 +257,7 @@ function setJoint(i){
   refreshJointList();syncControls();updateMarkers();updateJointInfo();render();
 }
 function panel(name){
+  if(name!=='pose'){mappingRole=null;syncMappingPick()}
   activePanel=name;
   document.querySelectorAll('[data-panel]').forEach(b=>b.classList.toggle('selected',b.dataset.panel===name));
   for(const p of ['pose','align','stance','joint','refs'])$('panel-'+p).hidden=p!==name;
@@ -338,7 +340,7 @@ $('compare').onclick=()=>{if(!model)return;showingSource=!showingSource;syncCont
 let pointerStart;
 renderer.domElement.addEventListener('pointerdown',e=>{pointerStart=[e.clientX,e.clientY,e.button]});
 renderer.domElement.addEventListener('pointerup',e=>{
-  if(activePanel!=='joint'||!markers?.visible||!camera||!pointerStart||pointerStart[2]!==0||Math.hypot(e.clientX-pointerStart[0],e.clientY-pointerStart[1])>5)return;
+  if((activePanel!=='joint'&&!(activePanel==='pose'&&mappingRole))||!markers?.visible||!camera||!pointerStart||pointerStart[2]!==0||Math.hypot(e.clientX-pointerStart[0],e.clientY-pointerStart[1])>5)return;
   const rect=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();
   ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2),camera);
   const hit=ray.intersectObjects(markers.children,false)[0];
@@ -419,7 +421,7 @@ $('exportGLB').onclick=()=>saveOperation(async()=>{
 });
 async function choosePose(p){
   pose=p;const token=++selection,activeTrial=trial;
-  state=null;labData=null;history=[];future=[];loadedRevision=null;showingSource=false;activeJoint=-1;setDirty(false);
+  state=null;labData=null;history=[];future=[];loadedRevision=null;showingSource=false;activeJoint=-1;mappingRole=null;setDirty(false);
   refreshLists();references();removeModel();syncControls();refreshRevisions();message();
   $('title').textContent=trial.id+' · '+caps(p.id);$('subtitle').textContent='Loading posed body geometry…';
   $('poseInfo').textContent=caps(p.id);$('fileSize').textContent=(p.bytes/1048576).toFixed(1)+' MB';
@@ -445,7 +447,7 @@ async function choosePose(p){
     const group=new THREE.Group(),anchor=new THREE.Group();group.add(anchor);anchor.add(data.root);scene.add(group);
     const material=new THREE.MeshStandardMaterial({color:0xb6b8bd,roughness:.86,metalness:0,side:THREE.DoubleSide});
     for(const m of data.skins){for(const mat of [].concat(m.material))mat.dispose();m.material=material}
-    model={...data,group,anchor};labData=lab;state=freshState(lab.table.height_m);model.rig=R.detectRig(model.bones);state.rig={...model.rig};state.pins={};
+    model={...data,group,anchor,profile:R.mhrProfile(data.bones)};labData=lab;state=freshState(lab.table.height_m);model.rig=R.detectRig(model.bones);state.rig={...model.rig};state.pins={};
     bodyMarkers=new THREE.Group();const bg=new THREE.SphereGeometry(.019,14,10);
     R.roles.forEach(role=>{const m=new THREE.Mesh(bg,new THREE.MeshBasicMaterial({color:0x55cdb5,depthTest:false,depthWrite:false}));m.userData.role=role;m.renderOrder=23;bodyMarkers.add(m)});
     scene.add(bodyMarkers);refreshMapping();refreshPresets();
@@ -484,19 +486,48 @@ function remember(){history.push(copy(state));if(history.length>50)history.shift
 function restoreEdit(s){state=s;model.rig=state.rig??R.detectRig(model.bones);refreshMapping();syncControls();refreshJointList();setDirty(true);apply()}
 $('undo').onclick=()=>{if(!history.length||!model)return;future.push(copy(state));restoreEdit(history.pop())};
 $('redo').onclick=()=>{if(!future.length||!model)return;history.push(copy(state));restoreEdit(future.pop())};
+function syncMappingPick(){
+  const ready=!!model&&!showingSource&&!saving;
+  $('mappingPick').hidden=!mappingRole||!ready;
+  if(mappingRole&&ready){
+    const mapped=Object.entries(model.rig).find(([role,i])=>role!==mappingRole&&i===activeJoint);
+    $('mappingCandidate').textContent=R.label(mappingRole)+' → '+(activeJoint<0?'Click a joint in the viewport':boneLabel(activeJoint))+(mapped?' (already '+R.label(mapped[0])+')':'');
+    $('assignJoint').disabled=activeJoint<0||!!mapped||model.rig[mappingRole]===activeJoint;
+    $('viewHelp').textContent='Click a joint to inspect · Drag empty space to orbit';
+  }else if(activePanel==='pose')$('viewHelp').textContent='Drag a control point · Empty space orbits';
+  for(const b of $('rigMapping').querySelectorAll('button')){b.disabled=!ready;b.classList.toggle('selected',b.dataset.role===mappingRole)}
+}
+function pickRole(role){
+  mappingRole=role;setJoint(model.rig[role]??-1);showDisplay();
+}
+function closeMappingPick(){mappingRole=null;syncMappingPick();showDisplay()}
+$('mappingDetails').ontoggle=()=>{if(!$('mappingDetails').open)closeMappingPick()};
+$('closePick').onclick=closeMappingPick;
+function assignRole(role,i){
+  const duplicate=Object.entries(model.rig).find(([k,v])=>k!==role&&v===i);
+  if(i>=0&&duplicate){message('Joint is already assigned to '+R.label(duplicate[0])+'. Clear that role first.',true);refreshMapping();syncBody();return}
+  edit(()=>{const m={...model.rig};if(i<0)delete m[role];else m[role]=i;model.rig=m;state.rig={...m};state.pins={};refreshMapping()});
+}
+$('assignJoint').onclick=()=>{if(mappingRole&&activeJoint>=0)assignRole(mappingRole,activeJoint)};
 function refreshMapping(){
-  if(!model)return;const fields=[];
-  for(const role of R.roles){const l=document.createElement('label');l.textContent=R.label(role);const sel=document.createElement('select');sel.setAttribute('aria-label',R.label(role));
-    const empty=new Option('Unmapped','');sel.add(empty);model.bones.forEach((b,i)=>sel.add(new Option(boneLabel(i),String(i))));
-    sel.value=model.rig[role]??'';sel.onchange=()=>edit(()=>{const m={...model.rig};if(sel.value==='')delete m[role];else{const i=Number(sel.value);for(const k of Object.keys(m))if(m[k]===i)delete m[k];m[role]=i}model.rig=m;state.rig={...m};state.pins={};refreshMapping()});l.append(sel);fields.push(l)}
+  if(!model){$('rigMapping').replaceChildren();return}const fields=[];
+  for(const role of R.roles){
+    const l=document.createElement('div');l.className='mapping-row';
+    const locate=document.createElement('button');locate.type='button';locate.className='small';locate.textContent=R.label(role);locate.dataset.role=role;locate.title='Locate or pick '+R.label(role);locate.onclick=()=>pickRole(role);
+    const sel=document.createElement('select');sel.setAttribute('aria-label',R.label(role));
+    sel.add(new Option('Unmapped',''));model.bones.forEach((b,i)=>sel.add(new Option(boneLabel(i),String(i))));
+    sel.value=model.rig[role]??'';sel.onchange=()=>{mappingRole=role;setJoint(sel.value===''?-1:Number(sel.value));assignRole(role,activeJoint)};
+    l.append(locate,sel);fields.push(l)
+  }
   $('rigMapping').replaceChildren(...fields);
   const prev=$('bodyControl').value;$('bodyControl').replaceChildren(...R.roles.filter(k=>R.boneFor(model,k)).map(k=>new Option(R.label(k),k)));
   if(R.boneFor(model,prev))$('bodyControl').value=prev;else if(R.boneFor(model,'left_hand'))$('bodyControl').value='left_hand';
+  syncMappingPick();
 }
-$('autoMap').onclick=()=>edit(()=>{model.rig=R.detectRig(model.bones);state.rig={...model.rig};state.pins={};refreshMapping()});
+$('autoMap').onclick=()=>edit(()=>{mappingRole=null;model.rig=R.detectRig(model.bones);state.rig={...model.rig};state.pins={};refreshMapping()});
 function syncBody(){
   const ready=!!model&&!showingSource&&!saving,role=$('bodyControl').value,has=ready&&!!R.boneFor(model,role);
-  $('rigStatus').textContent=model?Object.keys(model.rig).length+' / '+R.roles.length+' anatomical controls mapped · verify once':'No character loaded';
+  $('rigStatus').textContent=model?(model.profile?model.profile.kind+' · ':'')+Object.keys(model.rig).length+' / '+R.roles.length+' anatomical controls mapped':'No character loaded';
   $('bodyControl').disabled=!ready;$('undo').disabled=!ready||!history.length;$('redo').disabled=!ready||!future.length;
   $('autoMap').disabled=!ready;$('importPresets').disabled=!ready;$('exportPresets').disabled=!ready;$('savePreset').disabled=!ready||!Object.keys(model.rig).length;
   $('copyMirror').disabled=!has||!R.chainFor(model,role)||!R.chainFor(model,R.counterpart(role)??'');
@@ -506,6 +537,7 @@ function syncBody(){
   for(const b of $('bodyMoves').children)b.disabled=!has||(!R.chainFor(model,role)&&!/(elbow|knee|hip)/.test(role))||!!state?.pins?.[role];
   for(const b of $('bodyRotations').children)b.disabled=!has;
   for(const s of $('rigMapping').querySelectorAll('select'))s.disabled=!ready;
+  syncMappingPick();
   for(const b of $('presetList').querySelectorAll('button'))b.disabled=!ready;
 }
 function satisfyPins(skip=null){

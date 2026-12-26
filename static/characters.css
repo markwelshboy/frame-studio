@@ -4,7 +4,7 @@
 @media(min-width:801px){.workspace{height:calc(100vh - 64px);min-height:0}.main{overflow:auto}.viewport{height:auto;min-height:370px;flex:1}.library,.inspector{height:100%}}
 @media(max-width:1150px) and (min-width:801px){.workspace{grid-template-columns:190px minmax(280px,1fr) 260px}.main{padding:12px}.heading-actions{justify-content:flex-start}.heading{flex-wrap:wrap}.axis-fields input{padding:5px}.viewactions{justify-content:flex-end}.measurements{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:800px){.workspace{grid-template-columns:1fr}.heading{flex-wrap:wrap}.heading-actions{justify-content:flex-start}.library{grid-template-columns:1fr 1fr}.library .section:last-child{grid-column:1/-1}.viewport{height:55vh}.inspector-tabs{position:static}.photo{height:300px}}
-.body-moves{display:grid;grid-template-columns:repeat(2,1fr);gap:5px}.body-moves button{font-size:11px;padding:6px}.body-moves button:disabled{opacity:.4}#rigMapping label{display:grid;grid-template-columns:85px 1fr;align-items:center;gap:6px;margin:7px 0;font-size:11px}#rigMapping select{min-width:0;width:100%;font-size:11px;padding:4px}#bodyStep{width:62px;padding:5px}#poseBlend{accent-color:var(--accent)}#rigStatus{color:var(--accent)}#supportModes{flex-wrap:wrap}#supportModes button{flex:1 1 28%;padding:7px 5px}summary{cursor:pointer;font-weight:600}.inspector-tabs button{font-size:12px}
+.body-moves{display:grid;grid-template-columns:repeat(2,1fr);gap:5px}.body-moves button{font-size:11px;padding:6px}.body-moves button:disabled{opacity:.4}#rigMapping .mapping-row{display:grid;grid-template-columns:100px minmax(0,1fr);align-items:center;gap:6px;margin:7px 0;font-size:11px}#rigMapping select{min-width:0;width:100%;font-size:11px;padding:4px}#bodyStep{width:62px;padding:5px}#poseBlend{accent-color:var(--accent)}#rigStatus{color:var(--accent)}#supportModes{flex-wrap:wrap}#supportModes button{flex:1 1 28%;padding:7px 5px}summary{cursor:pointer;font-weight:600}.inspector-tabs button{font-size:12px}
 
 #stanceContacts label{display:grid;grid-template-columns:1fr 100px;gap:8px;align-items:center;margin:6px 0;font-size:11px}
 #stanceContacts select{min-height:29px;padding:4px;font-size:11px}#friction{accent-color:var(--accent)}.stance-result{padding:9px 10px;background:#202630;border:1px solid var(--line);border-radius:7px;margin:10px 0;font-size:12px}
@@ -15,3 +15,5 @@
 #engagementControls input{accent-color:var(--accent);width:100%;margin:0}
 .engagement-ends{font-size:10px;color:var(--sub);margin-top:5px}
 #effortSection h3,#changesSection h3{font-size:11px;margin:14px 0 5px;color:var(--text)}
+
+#rigMapping .mapping-row button{text-align:left;padding:6px 5px;font-size:11px}#mappingPick{padding:8px;border-radius:6px;border:1px solid #4b9c87;margin-top:10px}#mappingCandidate{color:#f0be75;overflow-wrap:anywhere}

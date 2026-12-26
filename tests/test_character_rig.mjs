@@ -21,3 +21,15 @@ const saved=R.capturePreset(model),old=c[0].quaternion.clone();L.restore(model.d
 const state=L.freshState();R.recordOffsets(model,state);assert.ok(Object.keys(state.joints).length>0);L.applyPose(model,state,1);assert.ok(c[0].quaternion.angleTo(old)<1e-6);
 assert.ok(R.seedPose(model,R.templates['Prone · arms alongside']));assert.ok(R.alignOrientation(model,'prone'));const f=R.bodyFrame(model);assert.ok(f.y.z>.999);assert.ok(f.z.y<-.999);
 console.log('Semantic rig, IK lengths/reach, mirror, preset roundtrip, orientation: OK');
+
+// ComfyUI serializes the native joint indices in bone_NNN names.
+const mr=new T.Group(),mb=Array.from({length:127},(_,i)=>{const b=new T.Bone();b.name='bone_'+String(i).padStart(3,'0');mr.add(b);return b});
+const mp=[[1,0],[2,1],[3,2],[4,3],[18,1],[19,18],[20,19],[34,1],[35,34],[36,35],[37,36],[38,37],[39,38],[40,39],[41,40],[42,41],[73,37],[74,73],[75,74],[76,75],[77,76],[109,37],[112,109]];
+for(const [c,p] of mp)mb[p].add(mb[c]);
+const reversed=[...mb].reverse(),profile=R.mhrProfile(reversed),mapped=R.detectRig(reversed);
+assert.ok(profile);assert.equal(Object.keys(mapped).length,16);
+assert.equal(reversed[mapped.hip],mb[1]);assert.equal(reversed[mapped.left_hand],mb[77]);assert.equal(reversed[mapped.right_hand],mb[42]);
+assert.equal(reversed[mapped.head],mb[112]);assert.equal(R.anatomicalName(profile,mapped.left_elbow),'l_lowarm');
+for(const role of ['left_hand','right_hand','left_foot','right_foot'])assert.ok(R.chainFor({bones:reversed,rig:mapped},role));
+mb[0].add(mb[74]);assert.equal(R.mhrProfile(reversed),null);assert.equal(Object.keys(R.detectRig(reversed)).length,0);
+console.log('MHR numbered rig: verified hierarchy, shuffled order, 16 controls and rejection of invalid topology: OK');

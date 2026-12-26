@@ -1,12 +1,53 @@
 import * as T from 'three';
 
-// Semantic rig adapter. Never infer a joint solely from its numerical index.
+// Semantic rig adapter. Use verified rig-specific topology before name aliases.
 const sides=['left','right'];
 const aliases={hip:['hips','pelvis','root'],chest:['chest','spine3','spine03','upperchest','spine2','spine02','thorax'],head:['head'],neck:['neck','neck1'],shoulder:['upperarm','upperarm1','shoulder','humerus'],elbow:['forearm','lowerarm','elbow','radius'],hand:['hand','wrist'],thigh:['thigh','upperleg','upleg','hip','femur'],knee:['calf','lowerleg','leg','knee','shin','tibia'],foot:['foot','ankle']};
 export const roles=['hip','chest','neck','head',...sides.flatMap(s=>['shoulder','elbow','hand','thigh','knee','foot'].map(k=>s+'_'+k))];
 export const label=k=>k.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase());
 function clean(n){return n.toLowerCase().replace(/^mixamorig[:_]?/,'').replace(/(?:[_ .-]joint|[_ .-]bone)$/,'').replace(/[^a-z0-9]/g,'')}
+// Meta SAM3D Body MHR joint order (body_world prepended).
+// https://github.com/facebookresearch/sam-3d-body/issues/34
+// ComfyUI glb_skeletal.py exports the actual rig joint index as bone_NNN;
+// skel_joint_parents is the anatomical hierarchy (glb_shared.py).
+const MHR={
+  hip:[1,'root'],chest:[37,'c_spine3'],neck:[109,'c_neck'],head:[112,'c_head'],
+  left_shoulder:[74,'l_uparm'],left_elbow:[75,'l_lowarm'],left_hand:[77,'l_wrist'],
+  left_thigh:[2,'l_upleg'],left_knee:[3,'l_lowleg'],left_foot:[4,'l_foot'],
+  right_shoulder:[39,'r_uparm'],right_elbow:[40,'r_lowarm'],right_hand:[42,'r_wrist'],
+  right_thigh:[18,'r_upleg'],right_knee:[19,'r_lowleg'],right_foot:[20,'r_foot']
+};
+const mhrNames={0:'body_world',34:'c_spine0',35:'c_spine1',36:'c_spine2',38:'r_clavicle',41:'r_wrist_twist',73:'l_clavicle',76:'l_wrist_twist',...Object.fromEntries(Object.values(MHR))};
+export function mhrProfile(bones){
+  if(bones.length!==127)return null;
+  // Check numbering, not the Three.js traversal order. Reject unknown skeletons.
+  const indexed=new Map();
+  bones.forEach((b,i)=>{const m=/^bone_(\d{3})$/.exec(b.name);if(m)indexed.set(Number(m[1]),i)});
+  if(indexed.size===127&&[...Array(127).keys()].every(k=>indexed.has(k))){
+    const at=n=>bones[indexed.get(n)];
+    const direct=[[1,0],[2,1],[3,2],[4,3],[18,1],[19,18],[20,19],[34,1],[35,34],[36,35],[37,36],[38,37],[39,38],[40,39],[73,37],[74,73],[75,74],[109,37]];
+    const chains=[[40,42],[75,77],[109,112]];
+    if(!at(0).parent?.isBone&&direct.every(([c,p])=>at(c).parent===at(p))&&chains.every(([a,b])=>ancestor(at(a),at(b))))
+      return {kind:'MHR · SAM3D Body',indices:indexed,rig:Object.fromEntries(Object.entries(MHR).map(([k,[n]])=>[k,indexed.get(n)]))};
+  }
+  // Also accept exporters preserving native MHR names, with validated chains.
+  const named=new Map(bones.map((b,i)=>[b.name,i]));
+  if(named.has('body_world')&&Object.values(MHR).every(([,n])=>named.has(n))){
+    const rig=Object.fromEntries(Object.entries(MHR).map(([k,[,n]])=>[k,named.get(n)]));
+    const at=k=>bones[rig[k]], pairs=[['hip','chest'],['chest','neck'],['neck','head'],
+      ...sides.flatMap(s=>[['chest',s+'_shoulder'],[s+'_shoulder',s+'_elbow'],[s+'_elbow',s+'_hand'],['hip',s+'_thigh'],[s+'_thigh',s+'_knee'],[s+'_knee',s+'_foot']])];
+    if(ancestor(bones[named.get('body_world')],at('hip'))&&pairs.every(([a,b])=>ancestor(at(a),at(b))))
+      return {kind:'MHR · SAM3D Body',indices:new Map(Object.entries(mhrNames).filter(([,n])=>named.has(n)).map(([k,n])=>[Number(k),named.get(n)])),rig};
+  }
+  return null;
+}
+export function anatomicalName(profile,i){
+  if(!profile)return null;
+  for(const [n,index] of profile.indices)if(index===i)return mhrNames[n]??null;
+  return null;
+}
 export function detectRig(bones){
+  const profile=mhrProfile(bones);if(profile)return {...profile.rig};
   const m={};
   for(const role of roles){
     const [side,part]=role.includes('_')?role.split('_'):[null,role];
