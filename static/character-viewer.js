@@ -421,7 +421,7 @@ $('exportGLB').onclick=()=>saveOperation(async()=>{
 });
 async function choosePose(p){
   pose=p;const token=++selection,activeTrial=trial;
-  state=null;labData=null;history=[];future=[];loadedRevision=null;showingSource=false;activeJoint=-1;mappingRole=null;setDirty(false);
+  state=null;labData=null;history=[];future=[];loadedRevision=null;showingSource=false;activeJoint=-1;mappingRole=null;$('rigReportText').hidden=true;$('rigReport').textContent='Copy rig diagnostics';setDirty(false);
   refreshLists();references();removeModel();syncControls();refreshRevisions();message();
   $('title').textContent=trial.id+' · '+caps(p.id);$('subtitle').textContent='Loading posed body geometry…';
   $('poseInfo').textContent=caps(p.id);$('fileSize').textContent=(p.bytes/1048576).toFixed(1)+' MB';
@@ -447,7 +447,7 @@ async function choosePose(p){
     const group=new THREE.Group(),anchor=new THREE.Group();group.add(anchor);anchor.add(data.root);scene.add(group);
     const material=new THREE.MeshStandardMaterial({color:0xb6b8bd,roughness:.86,metalness:0,side:THREE.DoubleSide});
     for(const m of data.skins){for(const mat of [].concat(m.material))mat.dispose();m.material=material}
-    model={...data,group,anchor,profile:R.mhrProfile(data.bones)};labData=lab;state=freshState(lab.table.height_m);model.rig=R.detectRig(model.bones);state.rig={...model.rig};state.pins={};
+    const inspection=R.inspectMhr(data.bones);model={...data,group,anchor,profile:inspection.profile,rigInspection:inspection};labData=lab;state=freshState(lab.table.height_m);model.rig=R.detectRig(model.bones);state.rig={...model.rig};state.pins={};
     bodyMarkers=new THREE.Group();const bg=new THREE.SphereGeometry(.019,14,10);
     R.roles.forEach(role=>{const m=new THREE.Mesh(bg,new THREE.MeshBasicMaterial({color:0x55cdb5,depthTest:false,depthWrite:false}));m.userData.role=role;m.renderOrder=23;bodyMarkers.add(m)});
     scene.add(bodyMarkers);refreshMapping();refreshPresets();
@@ -524,11 +524,32 @@ function refreshMapping(){
   if(R.boneFor(model,prev))$('bodyControl').value=prev;else if(R.boneFor(model,'left_hand'))$('bodyControl').value='left_hand';
   syncMappingPick();
 }
-$('autoMap').onclick=()=>edit(()=>{mappingRole=null;model.rig=R.detectRig(model.bones);state.rig={...model.rig};state.pins={};refreshMapping()});
+$('autoMap').onclick=()=>{
+  if(!model||showingSource||saving)return;
+  const inspection=R.inspectMhr(model.bones),next=R.detectRig(model.bones);
+  model.profile=inspection.profile;model.rigInspection=inspection;
+  if(!Object.keys(next).length){syncBody();return}
+  if(R.roles.every(role=>model.rig[role]===next[role])){syncBody();return}
+  edit(()=>{mappingRole=null;model.rig=next;state.rig={...next};state.pins={};refreshMapping()});
+};
+$('rigReport').onclick=async()=>{
+  if(!model)return;
+  const report=JSON.stringify(R.rigDiagnostics(model.bones),null,2);
+  const output=$('rigReportText');output.value=report;
+  try{await navigator.clipboard.writeText(report);$('rigReport').textContent='Diagnostics copied';}
+  catch(e){output.hidden=false;output.focus();output.select();$('rigReport').textContent='Select and copy diagnostics';}
+};
 function syncBody(){
   const ready=!!model&&!showingSource&&!saving,role=$('bodyControl').value,has=ready&&!!R.boneFor(model,role);
   $('rigStatus').textContent=model?(model.profile?model.profile.kind+' · ':'')+Object.keys(model.rig).length+' / '+R.roles.length+' anatomical controls mapped':'No character loaded';
-  $('bodyControl').disabled=!ready;$('undo').disabled=!ready||!history.length;$('redo').disabled=!ready||!future.length;
+  const count=Object.keys(model?.rig??{}).length;
+  const diagnostic=model?.rigInspection;
+  $('rigStatus').classList.toggle('error',!!model&&!count);
+  $('mappingStatus').textContent=model?(model.profile?diagnostic.reason:count?count+' controls mapped by name or manually.':diagnostic?.reason||'No recognized rig.'): '';
+  $('mappingStatus').classList.toggle('error',!!model&&!count);
+  $('rigReport').hidden=!model||!!model.profile;
+  if(model?.profile||!model)$('rigReportText').hidden=true;
+  $('bodyControl').disabled=!ready||!count;$('undo').disabled=!ready||!history.length;$('redo').disabled=!ready||!future.length;
   $('autoMap').disabled=!ready;$('importPresets').disabled=!ready;$('exportPresets').disabled=!ready;$('savePreset').disabled=!ready||!Object.keys(model.rig).length;
   $('copyMirror').disabled=!has||!R.chainFor(model,role)||!R.chainFor(model,R.counterpart(role)??'');
   $('pinControl').disabled=!has||!R.chainFor(model,role);$('clearPins').disabled=!ready||!Object.keys(state?.pins??{}).length;

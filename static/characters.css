@@ -17,3 +17,5 @@
 #effortSection h3,#changesSection h3{font-size:11px;margin:14px 0 5px;color:var(--text)}
 
 #rigMapping .mapping-row button{text-align:left;padding:6px 5px;font-size:11px}#mappingPick{padding:8px;border-radius:6px;border:1px solid #4b9c87;margin-top:10px}#mappingCandidate{color:#f0be75;overflow-wrap:anywhere}
+
+#rigStatus.error,#mappingStatus.error{color:#f0be75}#rigReportText{display:block;box-sizing:border-box;width:100%;margin-top:6px;background:#161c24;color:#d8e0eb;border:1px solid #424b59;border-radius:5px;font:11px monospace}#rigReportText[hidden]{display:none}
