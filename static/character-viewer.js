@@ -294,7 +294,7 @@ function syncControls(){
   $('snap').disabled=!editable||state?.support.mode==='none';
   $('resetJoint').disabled=!editable||activeJoint<0;
   document.querySelectorAll('[data-support]').forEach(b=>{b.disabled=!editable;b.classList.toggle('selected',b.dataset.support===state?.support.mode)});
-  if(!state){syncBody();for(const id of ['stanceDefaults','captureContacts','clearContacts','friction','stanceDepth','stanceAssist','checkStance','solveStance','wallZ'])$(id).disabled=true;$('stanceContacts').replaceChildren();return}
+  if(!state){syncBody();for(const id of ['stanceDefaults','captureContacts','clearContacts','friction','stanceDepth','stanceAssist','checkStance','solveStance','wallZ','engagementProfile'])$(id).disabled=true;$('stanceContacts').replaceChildren();$('engagementControls').replaceChildren();return}
   $('metric').checked=state.metric;
   rotationInputs.forEach((n,i)=>{n.disabled=!editable;n.value=rounded(state.rotation_deg[i],3)});
   translationInputs.forEach((n,i)=>{n.disabled=!editable;n.value=rounded(state.translation_m[i]*100,3)});
@@ -587,7 +587,7 @@ function stanceReady(){return !!model&&!showingSource&&!saving&&state?.metric&&!
 function clearStance(){
   stanceReport=null;if(stanceViz){scene.remove(stanceViz);dispose(stanceViz);stanceViz=null}
   $('stanceResult').textContent='Check a pose to inspect support.';$('stanceResult').className='stance-result';
-  $('stanceMetrics').replaceChildren();$('stanceRows').replaceChildren();
+  $('stanceMetrics').replaceChildren();$('stanceRows').replaceChildren();$('effortRows').replaceChildren();$('changesRows').replaceChildren();$('effortSection').hidden=true;$('changesSection').hidden=true;
 }
 function syncStance(){
   const cfg=stanceConfig(),ready=stanceReady();
@@ -606,6 +606,18 @@ function syncStance(){
     l.append(sel);rows.push(l);
   }
   $('stanceContacts').replaceChildren(...rows);
+  const e=S.engagement(cfg),controls=[];
+  const matched=Object.entries(S.profiles).find(([_,p])=>Object.keys(p).every(k=>p[k]===e[k]));
+  $('engagementProfile').value=matched?.[0]??'custom';$('engagementProfile').disabled=!ready;
+  for(const [region,name] of Object.entries({neck:'Head & neck',core:'Core & spine',arms:'Arms & shoulders',legs:'Hips & legs'})){
+    const label=document.createElement('label'),val=document.createElement('span'),input=document.createElement('input');
+    label.className='field-title';label.textContent=name;label.htmlFor='engage-'+region;val.textContent=Math.round(e[region]*100)+'%';label.append(val);
+    input.id='engage-'+region;input.type='range';input.min=0;input.max=100;input.step=5;input.value=Math.round(e[region]*100);input.disabled=!ready;
+    input.oninput=()=>val.textContent=input.value+'%';
+    input.onchange=()=>edit(()=>{state.stance=copy(stanceConfig());state.stance.engagement={...S.engagement(state.stance),[region]:Number(input.value)/100}});
+    controls.push(label,input);
+  }
+  $('engagementControls').replaceChildren(...controls);
 }
 function drawStance(){
   if(stanceViz){scene.remove(stanceViz);dispose(stanceViz);stanceViz=null}
@@ -629,8 +641,15 @@ function showStance(r,caption,overlay=true,passed=r.ok){
   const rows=[['Force residual',(r.eq.force*100).toFixed(1)+'% BW'],['Moment residual',(r.eq.moment*100).toFixed(2)+'% BW·m'],['Max plane overlap',cm(r.penetration)],['Anchor drift',cm(r.targetDrift)],['Horizontal margin (proj.)',r.margin===null?'—':cm(r.margin)]];
   $('stanceMetrics').replaceChildren(...rows.flatMap(([k,val])=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=val;return [dt,dd]}));
   $('stanceRows').replaceChildren(...Object.entries(stanceConfig().contacts).map(([role,id])=>{const div=document.createElement('div'),a=document.createElement('span'),b=document.createElement('span'),e=r.byRole[role];a.textContent=R.label(role)+' · '+id;b.textContent=e?.count?'Contact · '+Math.round((r.normalLoads[role]??0)*100)+'% BW normal':Number.isFinite(e?.gap)?cm(e.gap)+' gap':'Off surface';b.className=e?.count?'ok':'warn';div.append(a,b);return div}));
+  function detailRows(id,section,entries,formatter){
+    $(section).hidden=!entries.length;
+    $(id).replaceChildren(...entries.map(([key,value])=>{const row=document.createElement('div'),a=document.createElement('span'),b=document.createElement('span');a.textContent=R.label(key);b.textContent=formatter(value);row.append(a,b);return row}));
+  }
+  detailRows('effortRows','effortSection',r.ok?Object.entries(r.effort??{}):[],x=>x.toFixed(3)+' BW·m');
+  detailRows('changesRows','changesSection',Object.entries(r.changes??{}),x=>x.toFixed(1)+'° RMS');
   drawStance();
 }
+$('engagementProfile').onchange=()=>{const profile=S.profiles[$('engagementProfile').value];if(profile)edit(()=>{state.stance=copy(stanceConfig());state.stance.engagement={...profile}})};
 $('stanceDefaults').onclick=()=>edit(()=>{state.stance=S.settings(state.support.mode)});
 $('clearContacts').onclick=()=>edit(()=>{state.stance=copy(stanceConfig());state.stance.targets={}});
 $('captureContacts').onclick=()=>{
@@ -651,15 +670,16 @@ $('solveStance').onclick=()=>{
   try{
     const r=S.solve(model,state.support,supportDimensions(),cfg);
     if(!r.applied){showStance(r.initial,'No feasible correction found. Original pose retained.',true,false);message('Try moving the body nearer the intended surfaces, adjusting the contact selection or reducing the height change.',true);return}
+    if(r.candidates===0){showStance(r,'Static contact check passed · no correction needed');return}
     const translation=state.translation_m.map((x,i)=>x+r.delta.getComponent(i));
     if(translation.some(x=>Math.abs(x)>5)){apply();message('Correction exceeds placement range.',true);return}
-    const next=copy(state);next.stance=cfg;next.translation_m=translation;
+    const next=copy(state);next.stance=copy(cfg);next.stance.depth_m=0;next.translation_m=translation;
     R.recordOffsets(model,next);next.rig={...model.rig};
     applyPose(model,next,factor(next.metric));
     const check=S.assess(model,next.support,supportDimensions(),cfg);
     if(!check.ok){apply();showStance(check,'Serialized correction did not satisfy contact checks; original retained.',false,false);return}
     remember();state=next;setDirty(true);syncControls();refreshJointList();apply();
-    showStance(check,'Static contact check passed · correction applied');message('Surface-relative correction applied. This is not a muscle-force or gravity simulation.');
+    showStance({...check,changes:r.changes},'Static contact check passed · correction applied');message('Selected a feasible correction with regional posture preferences. Height change reset to zero for the next solve.');
   }catch(e){apply();message(e.message,true)}
 };
 syncControls();await refreshCatalog();

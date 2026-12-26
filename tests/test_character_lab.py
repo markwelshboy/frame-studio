@@ -80,7 +80,14 @@ class LabTest(unittest.TestCase):
         revision = L.save(self.root,self.request("standing","revision",name="Wall brace"))["revision"]
         self.assertEqual(revision["state"],self.state)
         self.assertEqual(L.get(self.root,"trial-01","standing")["revisions"][0]["state"], self.state)
+        self.state["stance"] = {**stance,"engagement":{"neck":.3,"core":.7,"arms":.85,"legs":.8}}
+        r = L.save(self.root,self.request("standing","revision",name="Engaged brace"))["revision"]
+        self.assertEqual(r["state"],self.state)
+        self.assertEqual(L.get(self.root,"trial-01","standing")["revisions"][0]["state"],self.state)
         for bad in [
+            {**stance,"engagement":{"neck":.3,"core":.7,"arms":.85}},
+            {**stance,"engagement":{"neck":.3,"core":.7,"arms":.85,"legs":1.5}},
+            {**stance,"engagement":{"neck":.3,"core":.7,"arms":True,"legs":.8}},
             {**stance,"contacts":{"head":"unknown"}},
             {**stance,"targets":{"left_hand":{"surface":"floor","uv":[.2,1.1]}}},
             {**stance,"targets":{"left_hand":{"surface":"wall","uv":[.2,float("nan")]}}},

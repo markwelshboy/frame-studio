@@ -194,6 +194,11 @@ def validate_state(s):
             checked[k] = {"surface": v["surface"], "uv": [num(x, -10, 10) for x in v["uv"]]}
         result["stance"] = {"contacts": contacts, "targets": checked, "assist": st["assist"],
                             "friction": num(st.get("friction"), 0, 1.2), "depth_m": num(st.get("depth_m"), -.15, .15)}
+        if "engagement" in st:
+            e = st["engagement"]
+            if not isinstance(e, dict) or set(e) != {"neck", "core", "arms", "legs"}:
+                raise ValueError("Invalid regional posture engagement")
+            result["stance"]["engagement"] = {k: num(v, 0, 1) for k,v in e.items()}
     if "rig" in s:
         rig = s["rig"]
         if not isinstance(rig, dict) or len(rig) > 16 or any(k not in RIG_ROLES or type(v) is not int or not 0 <= v <= 4095 for k, v in rig.items()) or len(set(rig.values())) != len(rig):

@@ -19,12 +19,36 @@ active-ragdoll or soft-body physics. It does not require Blender or a pod to run
    forces can balance gravity and net torque. Green dots indicate contact,
    blue dots are captured anchors, orange indicates estimated COM. The green
    hull shows horizontal projected support only, not wall support feasibility.
-6. **Solve stance** tries small root/limb adjustments with optional balance
+6. Set a **Regional posture** profile or adjust individual retention weights.
+   **Solve stance** tries small root/limb adjustments with optional balance
    assistance. The depth adjustment is a requested root-height offset (not
    muscle activation): negative is lower, positive is higher. If no acceptable
    local correction is found, the original pose remains unchanged. Save only
    after visually inspecting the result. Undo/redo and pose revisions include
-   stance settings and surface anchors.
+   stance settings and surface anchors. A successful solve consumes the height
+   change (resets it to zero), so clicking Solve again will not repeatedly
+   deepen a valid pose without an explicit new request.
+
+### Regional posture pilot
+
+Standing, wall brace, active squat, relaxed/supported and balanced are presets
+for the four region weights (head/neck, core/spine, arms/shoulders, hips/legs).
+Higher retention weights favor keeping the existing angles; lower weights
+permit more change. They do not model muscle force or generate motion on
+their own. For an already balanced pose, request a height change to explore
+a different stance. The solver searches small lateral and fore/aft translations,
+and for upright poses small upper-body lean variations; hand/foot IK attempts
+to retain intended contacts. After skin-contact and equilibrium checks,
+feasible candidates are ranked by weighted RMS joint-angle changes, lateral
+movement and a small external-effort regularizer. Check Pose never edits the rig.
+
+The diagnostic panel additionally reports approximate external moments around
+shoulders, elbows, thighs and knees using the chosen contact-force distribution
+and coarse distal segment weights. Units are normalized body weight times
+metres (BW·m). These are not individual muscle loads or validated joint torques;
+contact forces are not unique and the estimates depend on the chosen solution.
+No neck/spine torque estimate is presented. Regional RMS angle change is
+shown after applying a correction.
 
 Friction is a dimensionless modeling assumption, not a measured material value.
 Normal loads are approximate fractions of body weight; wall normal loads are
@@ -46,5 +70,6 @@ pose. A failure can mean the local pose search was insufficient. The solver
 is synchronous and mesh resolution affects its runtime.
 
 Next: test actual calibrated character rigs, calibrate joint-axis/contact
-mapping, add regional posture compliance with contact-preserving objectives
-and torque/effort estimates; separately model localized pad/body deformation.
+mapping, validate the external moment estimates and region weighting against
+real rigs; separately model localized pad/body deformation and material
+compliance before introducing a physical gravity-on operation.

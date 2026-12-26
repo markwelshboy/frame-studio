@@ -11,3 +11,7 @@
 .stance-result.ok{border-color:#478b78;color:#a3e7d3}.stance-result.warn{border-color:#846846;color:#f0c68d}
 .stance-rows{display:grid;gap:5px;margin-top:10px}.stance-rows>div{display:flex;justify-content:space-between;gap:5px;font-size:11px;padding:5px 0;border-top:1px solid var(--line)}
 .stance-rows .ok{color:var(--accent)}.stance-rows .warn{color:#f0c68d}.inspector-tabs{flex-wrap:wrap}.inspector-tabs button{flex:1 1 16%}
+
+#engagementControls input{accent-color:var(--accent);width:100%;margin:0}
+.engagement-ends{font-size:10px;color:var(--sub);margin-top:5px}
+#effortSection h3,#changesSection h3{font-size:11px;margin:14px 0 5px;color:var(--text)}

@@ -86,6 +86,14 @@
       <label class="field-title">Surface friction <span id="frictionValue">0.65</span></label><input type="range" id="friction" class="wide" min="0" max="1.2" step=".05" value=".65">
       <label class="field-inline">Pelvis height change (cm)<input id="stanceDepth" type="number" min="-15" max="15" step="1" value="0"></label>
       <label class="toggle"><input type="checkbox" id="stanceAssist" checked> Assist balance (small correction)</label>
+    </div>
+    <div class="section">
+      <h2>Regional posture</h2>
+      <label class="field-title" for="engagementProfile">Posture profile</label>
+      <select id="engagementProfile" class="wide"><option value="custom">Custom</option><option value="balanced">Balanced</option><option value="standing">Standing</option><option value="brace">Wall brace</option><option value="squat">Active squat</option><option value="relaxed">Relaxed / supported</option></select>
+      <div id="engagementControls"></div>
+      <div class="row engagement-ends"><span>Allow adjustment</span><span>Retain pose</span></div>
+      <p class="hint">Lower values let a region change more during a stance solve; higher values prefer its current angles. Set pelvis height change above to explore deeper or higher stances. These are posture-retention weights, not measured muscle strength.</p>
       <div class="seg gap"><button id="checkStance">Check pose</button><button id="solveStance" class="primary">Solve stance</button></div>
       <p class="hint">Captured anchors are relative to the surface. Solve changes the pose only when all intended contacts and the approximate balance check pass. Undo restores the previous pose.</p>
     </div>
@@ -93,6 +101,8 @@
       <div class="row"><h2>Contact diagnostics</h2><label class="toggle"><input id="stanceOverlay" type="checkbox" checked> Overlay</label></div>
       <p id="stanceResult" class="stance-result" role="status">Check a pose to inspect support.</p>
       <dl class="details" id="stanceMetrics"></dl><div id="stanceRows" class="stance-rows"></div>
+      <div id="effortSection" hidden><h3>Estimated external joint moments</h3><div id="effortRows" class="stance-rows"></div><p class="hint">One feasible contact-force distribution. Values in BW·m are not muscle activation, capacity or injury thresholds.</p></div>
+      <div id="changesSection" hidden><h3>Regional angle change</h3><div id="changesRows" class="stance-rows"></div></div>
       <p class="hint">Teal = skin contact, amber = centre of mass, blue = captured anchor. Balance uses friction cones and an estimated mass distribution; no muscle torque or soft-tissue simulation.</p>
     </div>
   </div>
