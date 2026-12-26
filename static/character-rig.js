@@ -38,14 +38,15 @@ export function aim(b,child,direction){
 }
 // Analytic two-link IK: preserve segment lengths, current bend plane, and
 // constrain flexion away from singularity. A pole can be moved explicitly.
-export function solveLimb(chain,target,pole=null){
+export function solveLimb(chain,target,pole=null,minBend=0){
   const [a,b,c]=chain,A=pos(a),B=pos(b),C=pos(c),l1=A.distanceTo(B),l2=B.distanceTo(C);
   if(Math.min(l1,l2)<1e-6)return false;
   const axis=target.clone().sub(A);let distance=axis.length();
   if(distance<1e-7){axis.copy(C).sub(A);if(axis.lengthSq()<1e-12)axis.set(0,1,0)}axis.normalize();
   // 0–155 degrees flexion (approximate constraint, not anatomical calibration).
   const min=Math.sqrt(l1*l1+l2*l2+2*l1*l2*Math.cos(T.MathUtils.degToRad(155)));
-  distance=T.MathUtils.clamp(distance,Math.max(min,Math.abs(l1-l2)+1e-6),l1+l2-1e-6);
+  const max=Math.sqrt(l1*l1+l2*l2+2*l1*l2*Math.cos(T.MathUtils.degToRad(T.MathUtils.clamp(minBend,0,45))));
+  distance=T.MathUtils.clamp(distance,Math.max(min,Math.abs(l1-l2)+1e-6),Math.min(max,l1+l2-1e-6));
   const along=(l1*l1-l2*l2+distance*distance)/(2*distance),h=Math.sqrt(Math.max(0,l1*l1-along*along));
   const side=(pole??B).clone().sub(A);side.addScaledVector(axis,-side.dot(axis));
   if(side.lengthSq()<1e-10){side.set(0,0,1);if(Math.abs(side.dot(axis))>.95)side.set(1,0,0);side.addScaledVector(axis,-side.dot(axis))}side.normalize();
@@ -83,6 +84,8 @@ export const templates={
   'Prone · arms alongside':{orientation:'prone',arms:[[.1,-1,0],[0,-1,0]],legs:[[.05,-1,0],[0,-1,0]]},
   'Prone · arms bent':{orientation:'prone',arms:[[.9,-.3,0],[.05,.8,.1]],legs:[[.05,-1,0],[0,-1,0]]},
   'Supine · arms alongside':{orientation:'supine',arms:[[.1,-1,0],[0,-1,0]],legs:[[.05,-1,0],[0,-1,0]]},
+  'Deep squat':{orientation:'upright',arms:[[.12,-.15,1],[0,.05,1]],legs:[[.15,-.35,1],[0,-.65,-.75]]},
+  'Wall brace':{orientation:'upright',arms:[[.12,-.15,1],[0,.05,1]],legs:[[.05,-1,-.15],[0,-1,0]]},
   'Seated':{orientation:'upright',arms:[[.12,-1,0],[0,-.2,.95]],legs:[[.08,0,1],[0,-1,0]]},
   'Side lying':{orientation:'side',arms:[[.2,-.8,.4],[0,.2,.8]],legs:[[.03,-.9,.45],[0,-.9,-.4]]}
 };

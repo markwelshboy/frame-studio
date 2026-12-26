@@ -162,7 +162,7 @@ def validate_state(s):
             raise ValueError("Invalid joint index")
         joints[k] = vector(v, -180, 180)
     support = s.get("support")
-    if not isinstance(support, dict) or support.get("mode") not in ("none", "floor", "table", "bed", "chair"):
+    if not isinstance(support, dict) or support.get("mode") not in ("none", "floor", "table", "bed", "chair", "wall"):
         raise ValueError("Invalid support")
     for key in ("metric", "xray"):
         if type(s.get(key) if key == "metric" else support.get(key)) is not bool:
@@ -173,6 +173,27 @@ def validate_state(s):
             "metric": s["metric"], "joints": joints,
             "support": {"mode": support["mode"], "height_m": num(support.get("height_m"), .1, 2),
                         "xray": support["xray"]}}
+    if "wall_z_m" in support:
+        result["support"]["wall_z_m"] = num(support["wall_z_m"], -2, 2)
+    if "stance" in s:
+        st = s["stance"]
+        allowed_roles = PIN_ROLES | {"hip", "chest", "head", "left_elbow", "right_elbow", "left_knee", "right_knee"}
+        surfaces = {"none": set(), "floor": {"floor"}, "wall": {"floor", "wall"},
+                    "table": {"floor", "pad"}, "bed": {"floor", "pad"}, "chair": {"floor", "pad"}}[support["mode"]]
+        if not isinstance(st, dict) or type(st.get("assist")) is not bool:
+            raise ValueError("Invalid stance")
+        contacts, targets = st.get("contacts"), st.get("targets")
+        if not isinstance(contacts, dict) or any(k not in allowed_roles or not isinstance(v, str) or v not in surfaces for k,v in contacts.items()):
+            raise ValueError("Invalid stance contacts")
+        if not isinstance(targets, dict) or any(k not in contacts for k in targets):
+            raise ValueError("Invalid stance anchors")
+        checked = {}
+        for k,v in targets.items():
+            if not isinstance(v, dict) or v.get("surface") != contacts[k] or not isinstance(v.get("uv"), list) or len(v["uv"]) != 2:
+                raise ValueError("Invalid surface-relative anchor")
+            checked[k] = {"surface": v["surface"], "uv": [num(x, -10, 10) for x in v["uv"]]}
+        result["stance"] = {"contacts": contacts, "targets": checked, "assist": st["assist"],
+                            "friction": num(st.get("friction"), 0, 1.2), "depth_m": num(st.get("depth_m"), -.15, .15)}
     if "rig" in s:
         rig = s["rig"]
         if not isinstance(rig, dict) or len(rig) > 16 or any(k not in RIG_ROLES or type(v) is not int or not 0 <= v <= 4095 for k, v in rig.items()) or len(set(rig.values())) != len(rig):

@@ -39,7 +39,7 @@
   <p id="labMessage" role="status" class="muted"></p>
 </main>
 <aside class="references inspector">
-  <div class="inspector-tabs seg"><button class="selected" data-panel="pose">Pose</button><button data-panel="align">Place</button><button data-panel="joint">Joints</button><button data-panel="refs">Refs</button></div>
+  <div class="inspector-tabs seg"><button class="selected" data-panel="pose">Pose</button><button data-panel="align">Place</button><button data-panel="stance">Stance</button><button data-panel="joint">Joints</button><button data-panel="refs">Refs</button></div>
   <div id="panel-pose" class="inspector-page">
     <div class="section"><div class="row"><h2>Body controls</h2><button id="undo" class="small" disabled>Undo</button><button id="redo" class="small" disabled>Redo</button></div>
       <p id="rigStatus" class="hint">Load a character to map its rig.</p>
@@ -63,16 +63,38 @@
       <div class="seg gap"><button id="pitchMinus" disabled>−5° pitch</button><button id="pitchPlus" disabled>+5° pitch</button></div>
     </div>
     <div class="section"><h2>Support surface</h2>
-      <div class="seg" id="supportModes"><button data-support="none" class="selected">None</button><button data-support="floor">Floor</button><button data-support="table">Table</button><button data-support="bed">Bed</button><button data-support="chair">Chair</button></div>
+      <div class="seg" id="supportModes"><button data-support="none" class="selected">None</button><button data-support="floor">Floor</button><button data-support="table">Table</button><button data-support="bed">Bed</button><button data-support="chair">Chair</button><button data-support="wall">Wall</button></div>
       <div id="tableControls" hidden>
         <div class="field-title" id="tableSize"></div><p id="tableSource" class="hint"></p>
         <label class="field-inline">Top height (cm)<input id="supportHeight" type="number" min="10" max="200" step="1" value="78"></label>
         <label class="toggle"><input type="checkbox" id="xray"> Transparent pad</label>
       </div>
+      <label id="wallControl" class="field-inline" hidden>Wall position Z (cm)<input id="wallZ" type="number" min="-200" max="200" step="1" value="65"></label>
       <label class="field-title">Placement anchor</label><select id="placementAnchor" class="wide"><option value="center">Centre body / pelvis</option><option value="head">Head / face aperture</option><option value="seat">Seat / pelvis</option></select><label class="field-title">Orientation</label><select id="placementOrientation" class="wide"><option value="keep">Keep current</option><option value="prone">Face down, head +Z</option><option value="supine">Face up, head +Z</option><option value="side">Side lying</option><option value="upright">Upright / seated</option></select><button id="placeAnchor" class="wide gap" disabled>Align to anchor</button><button id="snap" class="wide gap" disabled>Snap to surface</button>
       <p id="contactNote" class="hint">Set a support surface to measure clearance.</p>
     </div>
     <div class="section"><h2>Pose basis</h2><div class="seg"><button id="baseSource" class="selected" disabled>Reconstructed</button><button id="baseDefault" disabled>GLB default</button></div><p class="hint">GLB default is the unanimated node state, not necessarily a neutral anatomy pose.</p><button id="resetAll" class="wide gap" disabled>Reset all edits</button></div>
+  </div>
+  <div id="panel-stance" class="inspector-page" hidden>
+    <div class="section">
+      <h2>Static support</h2>
+      <p class="hint">Choose a surface in Place, then assign the body parts intended to carry weight. No gravity pass or hidden world-space supports.</p>
+      <div id="stanceContacts"></div>
+      <div class="seg gap"><button id="stanceDefaults">Use defaults</button><button id="captureContacts">Capture anchors</button></div>
+      <button id="clearContacts" class="wide gap">Release captured anchors</button>
+      <p id="anchorNote" class="hint"></p>
+      <label class="field-title">Surface friction <span id="frictionValue">0.65</span></label><input type="range" id="friction" class="wide" min="0" max="1.2" step=".05" value=".65">
+      <label class="field-inline">Pelvis height change (cm)<input id="stanceDepth" type="number" min="-15" max="15" step="1" value="0"></label>
+      <label class="toggle"><input type="checkbox" id="stanceAssist" checked> Assist balance (small correction)</label>
+      <div class="seg gap"><button id="checkStance">Check pose</button><button id="solveStance" class="primary">Solve stance</button></div>
+      <p class="hint">Captured anchors are relative to the surface. Solve changes the pose only when all intended contacts and the approximate balance check pass. Undo restores the previous pose.</p>
+    </div>
+    <div class="section">
+      <div class="row"><h2>Contact diagnostics</h2><label class="toggle"><input id="stanceOverlay" type="checkbox" checked> Overlay</label></div>
+      <p id="stanceResult" class="stance-result" role="status">Check a pose to inspect support.</p>
+      <dl class="details" id="stanceMetrics"></dl><div id="stanceRows" class="stance-rows"></div>
+      <p class="hint">Teal = skin contact, amber = centre of mass, blue = captured anchor. Balance uses friction cones and an estimated mass distribution; no muscle torque or soft-tissue simulation.</p>
+    </div>
   </div>
   <div id="panel-joint" class="inspector-page" hidden>
     <div class="section"><h2>Joint corrections</h2><p class="hint">Select a joint on the skeleton or from the dropdown. Offsets rotate its local axes; descendants follow.</p>

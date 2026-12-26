@@ -71,6 +71,25 @@ class LabTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             L.validate_state(self.state)
 
+    def test_surface_relative_stance_roundtrip(self):
+        self.state["support"] = {"mode":"wall","height_m":.1,"xray":False,"wall_z_m":.7}
+        stance = {"contacts":{"left_hand":"wall","left_foot":"floor"},
+                  "targets":{"left_hand":{"surface":"wall","uv":[.2,1.1]}},
+                  "friction":.65,"depth_m":-.04,"assist":True}
+        self.state["stance"] = stance
+        revision = L.save(self.root,self.request("standing","revision",name="Wall brace"))["revision"]
+        self.assertEqual(revision["state"],self.state)
+        self.assertEqual(L.get(self.root,"trial-01","standing")["revisions"][0]["state"], self.state)
+        for bad in [
+            {**stance,"contacts":{"head":"unknown"}},
+            {**stance,"targets":{"left_hand":{"surface":"floor","uv":[.2,1.1]}}},
+            {**stance,"targets":{"left_hand":{"surface":"wall","uv":[.2,float("nan")]}}},
+            {**stance,"friction":-1},
+            {**stance,"depth_m":.3},
+        ]:
+            self.state["stance"] = bad
+            with self.assertRaises(ValueError): L.validate_state(self.state)
+
     def test_symlink(self):
         with tempfile.TemporaryDirectory() as external:
             (self.trial/"character_lab").symlink_to(external,target_is_directory=True)

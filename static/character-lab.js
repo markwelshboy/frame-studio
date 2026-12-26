@@ -23,7 +23,7 @@ export function measure(model, support=null, dimensions=null){
   if(!model.group)model.root.updateMatrixWorld(true);
   const bounds=new THREE.Box3(),v=new THREE.Vector3();
   let min=Infinity,count=0,below=0;
-  const table=['table','bed','chair'].includes(support?.mode), floor=support?.mode==='floor',
+  const table=['table','bed','chair'].includes(support?.mode), floor=['floor','wall'].includes(support?.mode),
     top=table?support.height_m:0, w=dimensions?.width_m/2,l=dimensions?.length_m/2,
     head=l-dimensions?.head_section_m/2, hx=dimensions?.aperture_width_m/2,hz=dimensions?.aperture_length_m/2;
   for(const mesh of model.skins){

@@ -5,12 +5,13 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {clone as cloneRig} from 'three/addons/utils/SkeletonUtils.js';
 import {copy,freshState,snapshot,measure,applyPose,createTable} from '/character-lab.js';
 import * as R from '/character-rig.js';
+import * as S from '/character-stance.js';
 
 const $=id=>document.getElementById(id);
 let catalogData,trial,pose,model,standingBounds,selection=0,selectedReference=null;
 let view='orbit',camera,controls,orthoHalf=1,helper,markers,table,labData,state,activeJoint=-1;
 let activePanel='pose',showingSource=false,dirty=false,loadedRevision=null,saving=false;
-let history=[],future=[],bodyMarkers,drag=null;
+let history=[],future=[],bodyMarkers,drag=null,stanceViz=null,stanceReport=null;
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x181d25);
 const renderer=new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
@@ -54,6 +55,7 @@ function dispose(root){
   geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());textures.forEach(t=>t.dispose());
 }
 function removeModel(){
+  clearStance();
   if(bodyMarkers){scene.remove(bodyMarkers);dispose(bodyMarkers);bodyMarkers=null}
   if(helper){scene.remove(helper);dispose(helper);helper=null}
   if(markers){scene.remove(markers);dispose(markers);markers=null}
@@ -118,7 +120,7 @@ function updateJointInfo(){
   if(b){
     const pos=b.getWorldPosition(new THREE.Vector3());
     const len=b.parent?.isBone?pos.distanceTo(b.parent.getWorldPosition(new THREE.Vector3())):null;
-    const gap=state.support.mode==='none'?null:pos.y-(state.support.mode==='floor'?0:state.support.height_m);
+    const gap=state.support.mode==='none'?null:pos.y-(['floor','wall'].includes(state.support.mode)?0:state.support.height_m);
     $('jointInfo').textContent=(len===null?'Root / helper joint':'Parent segment: '+cm(len))+(gap===null?'':' · Height above surface: '+cm(gap));
   }else $('jointInfo').textContent='Select a joint to see its parent segment length.';
   $('jointCount').textContent=model?model.bones.length+' joints · '+Object.keys(state.joints).length+' edited':'—';
@@ -148,18 +150,23 @@ function supportDimensions(){
 function setTable(){
   if(!state)return;
   const mode=state.support.mode;
-  if(!table||table.userData.mode!==mode){if(table){scene.remove(table);dispose(table)}table=createTable(supportDimensions());table.userData.mode=mode;scene.add(table)}
-  table.visible=['table','chair','bed'].includes(mode);
-  table.position.y=state.support.height_m;
-  table.userData.pad.material.opacity=state.support.xray?.22:.92;
-  table.userData.pad.material.depthWrite=!state.support.xray;
+  if(!table||table.userData.mode!==mode){if(table){scene.remove(table);dispose(table)}
+    if(mode==='wall'){
+      table=new THREE.Group();const pad=new THREE.Mesh(new THREE.BoxGeometry(2.4,2.5,.10),new THREE.MeshStandardMaterial({color:0x8d989d,transparent:true,opacity:.32,depthWrite:false}));
+      pad.position.set(0,1.25,.05);table.add(pad);table.userData.pad=pad;
+    }else table=createTable(supportDimensions());
+    table.userData.mode=mode;scene.add(table)}
+  table.visible=['table','chair','bed','wall'].includes(mode);
+  table.position.set(0,mode==='wall'?0:state.support.height_m,mode==='wall'?(state.support.wall_z_m??.65):0);
+  table.userData.pad.material.opacity=mode==='wall'?.32:state.support.xray?.22:.92;
+  table.userData.pad.material.depthWrite=mode!=='wall'&&!state.support.xray;
 }
 function apply({fit=false}={}){
   if(!model)return;
   const shown=showingSource?sourceState():state;
   applyPose(model,shown,factor(shown.metric));
   setTable();
-  if(!drag){model.current=measure(model,state.support,supportDimensions());updateMeasurement()}
+  if(!drag){clearStance();model.current=measure(model,state.support,supportDimensions());updateMeasurement();drawStance()}
   updateMarkers();showDisplay();
   if(fit)setView(view);else render();
 }
@@ -169,7 +176,9 @@ function setView(mode){
   if(!model)return;
   controls?.dispose();
   const bounds=model.current.bounds.clone();
-  if(table?.visible){
+  if(table?.visible&&state.support.mode==='wall'){
+    bounds.expandByPoint(new THREE.Vector3(-1.2,0,state.support.wall_z_m??.65));bounds.expandByPoint(new THREE.Vector3(1.2,2.5,state.support.wall_z_m??.65));
+  }else if(table?.visible){
     const d=supportDimensions(),h=state.support.height_m;
     bounds.expandByPoint(new THREE.Vector3(-d.width_m/2,h-d.thickness_m,-d.length_m/2));
     bounds.expandByPoint(new THREE.Vector3(d.width_m/2,h,d.length_m/2));
@@ -249,9 +258,9 @@ function setJoint(i){
 function panel(name){
   activePanel=name;
   document.querySelectorAll('[data-panel]').forEach(b=>b.classList.toggle('selected',b.dataset.panel===name));
-  for(const p of ['pose','align','joint','refs'])$('panel-'+p).hidden=p!==name;
+  for(const p of ['pose','align','stance','joint','refs'])$('panel-'+p).hidden=p!==name;
   $('viewHelp').textContent=name==='pose'?'Drag a control point · Empty space orbits':name==='joint'?'Click a joint · Drag to orbit · Scroll to zoom':'Drag to orbit · Right drag to pan · Scroll to zoom';
-  showDisplay();
+  showDisplay();drawStance();
 }
 document.querySelectorAll('[data-panel]').forEach(b=>b.onclick=()=>panel(b.dataset.panel));
 function fieldset(container,labels,step,min,max,onchange){
@@ -285,16 +294,17 @@ function syncControls(){
   $('snap').disabled=!editable||state?.support.mode==='none';
   $('resetJoint').disabled=!editable||activeJoint<0;
   document.querySelectorAll('[data-support]').forEach(b=>{b.disabled=!editable;b.classList.toggle('selected',b.dataset.support===state?.support.mode)});
-  if(!state){syncBody();return}
+  if(!state){syncBody();for(const id of ['stanceDefaults','captureContacts','clearContacts','friction','stanceDepth','stanceAssist','checkStance','solveStance','wallZ'])$(id).disabled=true;$('stanceContacts').replaceChildren();return}
   $('metric').checked=state.metric;
   rotationInputs.forEach((n,i)=>{n.disabled=!editable;n.value=rounded(state.rotation_deg[i],3)});
   translationInputs.forEach((n,i)=>{n.disabled=!editable;n.value=rounded(state.translation_m[i]*100,3)});
   jointInputs.forEach((n,i)=>{n.disabled=!editable||activeJoint<0;n.value=state.joints[activeJoint]?.[i]??0});
+  $('wallControl').hidden=state.support.mode!=='wall';$('wallZ').value=(state.support.wall_z_m??.65)*100;$('wallZ').disabled=!editable;
   $('tableControls').hidden=!['table','bed','chair'].includes(state.support.mode);
-  $('placeAnchor').disabled=!editable||state.support.mode==='none'||!state.metric||!basis();
+  $('placeAnchor').disabled=!editable||['none','wall'].includes(state.support.mode)||!state.metric||!basis();
   $('tableSize').textContent=labData?cm(supportDimensions().length_m)+' × '+cm(supportDimensions().width_m):'';
   $('tableSource').textContent=state.support.mode==='table'?labData?.table.source+' · Head at +Z.':'Generic local support proxy; not a scene object.';
-  syncBody();
+  syncBody();syncStance();
   $('supportHeight').value=rounded(state.support.height_m*100,3);$('xray').checked=state.support.xray;
   $('baseSource').classList.toggle('selected',state.pose_base==='source');
   $('baseDefault').classList.toggle('selected',state.pose_base==='default');
@@ -310,7 +320,8 @@ $('resetAll').onclick=()=>{if(!model||!canLeave())return;showingSource=false;sta
 $('baseSource').onclick=()=>edit(()=>{state.pose_base='source';state.pins={}},{fit:true});
 $('baseDefault').onclick=()=>edit(()=>{state.pose_base='default';state.pins={}},{fit:true});
 $('metric').onchange=()=>edit(()=>{state.metric=$('metric').checked;state.pins={}},{fit:true});
-document.querySelectorAll('[data-support]').forEach(b=>b.onclick=()=>edit(()=>{state.support.mode=b.dataset.support;state.support.height_m=({table:labData.table.height_m,bed:.55,chair:.45,floor:.1,none:labData.table.height_m})[b.dataset.support];state.pins={}},{fit:true}));
+document.querySelectorAll('[data-support]').forEach(b=>b.onclick=()=>edit(()=>{state.support.mode=b.dataset.support;state.support.height_m=({table:labData.table.height_m,bed:.55,chair:.45,floor:.1,wall:.1,none:labData.table.height_m})[b.dataset.support];state.pins={};state.stance=S.settings(state.support.mode)},{fit:true}));
+$('wallZ').onchange=()=>{const n=$('wallZ').valueAsNumber;if(Number.isFinite(n))edit(()=>{state.support.wall_z_m=clamp(n/100,-2,2);state.pins={}},{fit:true})};
 $('supportHeight').onchange=()=>{const v=$('supportHeight').valueAsNumber;if(Number.isFinite(v))edit(()=>state.support.height_m=clamp(v/100,.1,2));else syncControls()};
 $('xray').onchange=()=>edit(()=>state.support.xray=$('xray').checked);
 $('snap').onclick=()=>{
@@ -500,7 +511,7 @@ function syncBody(){
 function satisfyPins(skip=null){
   for(const [key,p] of Object.entries(state.pins??{})){if(key===skip)continue;const c=R.chainFor(model,key);if(c)R.solveLimb(c,new THREE.Vector3(...p))}
 }
-function commitRig(){R.recordOffsets(model,state);state.rig={...model.rig};setDirty(true);if(drag){updateMarkers();render();return}syncControls();refreshJointList();apply()}
+function commitRig(){R.recordOffsets(model,state);state.rig={...model.rig};setDirty(true);if(drag){clearStance();updateMarkers();render();return}syncControls();refreshJointList();apply()}
 function moveBody(role,target,mirror=$('mirror').checked){
   const b=R.boneFor(model,role);if(!b||state.pins?.[role])return;
   let chain=R.chainFor(model,role);
@@ -569,5 +580,86 @@ $('placeAnchor').onclick=()=>{
   const delta=new THREE.Vector3(-p.x,0,z-p.z);state.translation_m=state.translation_m.map((x,i)=>clamp(x+delta.getComponent(i),-5,5));state.pins={};apply();
   if(model.current.gap!==null)state.translation_m[1]=clamp(state.translation_m[1]-model.current.gap,-5,5);
   commitRig();setView(view);message('Aligned anchor and lowest overlapping vertex. This is geometric placement, not gravity settling.');
+};
+// Surface-relative static contact preview. All changes live in normal pose revisions.
+function stanceConfig(){return state?.stance??S.settings(state?.support.mode)}
+function stanceReady(){return !!model&&!showingSource&&!saving&&state?.metric&&!!basis()&&state.support.mode!=='none'}
+function clearStance(){
+  stanceReport=null;if(stanceViz){scene.remove(stanceViz);dispose(stanceViz);stanceViz=null}
+  $('stanceResult').textContent='Check a pose to inspect support.';$('stanceResult').className='stance-result';
+  $('stanceMetrics').replaceChildren();$('stanceRows').replaceChildren();
+}
+function syncStance(){
+  const cfg=stanceConfig(),ready=stanceReady();
+  for(const id of ['stanceDefaults','captureContacts','clearContacts','friction','stanceDepth','stanceAssist','checkStance','solveStance'])$(id).disabled=!ready;
+  $('friction').value=cfg.friction;$('frictionValue').textContent=cfg.friction.toFixed(2);
+  $('stanceDepth').value=cfg.depth_m*100;$('stanceAssist').checked=cfg.assist;
+  $('anchorNote').textContent=Object.keys(cfg.targets).length+' captured anchors · surface-relative';
+  const options=state.support.mode==='none'?[]:S.surfaces(state.support,supportDimensions()).map(p=>p.id);
+  const rows=[];
+  for(const role of S.contactRoles){
+    const l=document.createElement('label');l.textContent=R.label(role);
+    const sel=document.createElement('select');sel.setAttribute('aria-label',R.label(role)+' support');
+    for(const [name,value] of [['Off',''],...options.map(s=>[s==='pad'?'Pad / seat':caps(s),s])])sel.add(new Option(name,value));
+    sel.value=cfg.contacts[role]??'';sel.disabled=!ready||!R.boneFor(model,role);
+    sel.onchange=()=>edit(()=>{state.stance=copy(stanceConfig());if(sel.value)state.stance.contacts[role]=sel.value;else delete state.stance.contacts[role];delete state.stance.targets[role]});
+    l.append(sel);rows.push(l);
+  }
+  $('stanceContacts').replaceChildren(...rows);
+}
+function drawStance(){
+  if(stanceViz){scene.remove(stanceViz);dispose(stanceViz);stanceViz=null}
+  if(!model||showingSource||activePanel!=='stance'||!$('stanceOverlay').checked)return;
+  stanceViz=new THREE.Group();
+  function dot(p,color,r=.012){const m=new THREE.Mesh(new THREE.SphereGeometry(r,12,8),new THREE.MeshBasicMaterial({color,depthTest:false,depthWrite:false}));m.position.copy(p);m.renderOrder=30;stanceViz.add(m)}
+  function line(pts,color){if(pts.length<2)return;const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color,depthTest:false,depthWrite:false}));l.renderOrder=29;stanceViz.add(l)}
+  const cfg=stanceConfig(),planes=S.surfaces(state.support,supportDimensions());
+  for(const t of Object.values(cfg.targets)){const s=planes.find(p=>p.id===t.surface);if(s)dot(S.surfacePoint(s,t.uv),0x79b4fc,.016)}
+  if(stanceReport){
+    for(const p of stanceReport.points)dot(p.point,0x69d5b7);
+    const c=stanceReport.com;if(c){dot(c,0xf1bc70,.023);line([c,new THREE.Vector3(c.x,0,c.z)],0xf1bc70)}
+    // Horizontal support hull is projected to floor, including elevated pads.
+    const poly=stanceReport.poly.map(p=>new THREE.Vector3(p[0],.004,p[1]));if(poly.length>2)line([...poly,poly[0]],0x69d5b7);
+  }
+  scene.add(stanceViz);render();
+}
+function showStance(r,caption,overlay=true,passed=r.ok){
+  stanceReport=overlay?r:null;
+  const el=$('stanceResult');el.textContent=caption;el.className='stance-result '+(passed?'ok':'warn');
+  const rows=[['Force residual',(r.eq.force*100).toFixed(1)+'% BW'],['Moment residual',(r.eq.moment*100).toFixed(2)+'% BW·m'],['Max plane overlap',cm(r.penetration)],['Anchor drift',cm(r.targetDrift)],['Horizontal margin (proj.)',r.margin===null?'—':cm(r.margin)]];
+  $('stanceMetrics').replaceChildren(...rows.flatMap(([k,val])=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=val;return [dt,dd]}));
+  $('stanceRows').replaceChildren(...Object.entries(stanceConfig().contacts).map(([role,id])=>{const div=document.createElement('div'),a=document.createElement('span'),b=document.createElement('span'),e=r.byRole[role];a.textContent=R.label(role)+' · '+id;b.textContent=e?.count?'Contact · '+Math.round((r.normalLoads[role]??0)*100)+'% BW normal':Number.isFinite(e?.gap)?cm(e.gap)+' gap':'Off surface';b.className=e?.count?'ok':'warn';div.append(a,b);return div}));
+  drawStance();
+}
+$('stanceDefaults').onclick=()=>edit(()=>{state.stance=S.settings(state.support.mode)});
+$('clearContacts').onclick=()=>edit(()=>{state.stance=copy(stanceConfig());state.stance.targets={}});
+$('captureContacts').onclick=()=>{
+  if(!stanceReady())return;const targets=S.capture(model,state.support,supportDimensions(),stanceConfig());
+  edit(()=>{state.stance=copy(stanceConfig());state.stance.targets=targets});message('Captured '+Object.keys(targets).length+' surface anchor(s).');
+};
+for(const [id,key,read] of [['friction','friction',()=>Number($('friction').value)],['stanceDepth','depth_m',()=>clamp($('stanceDepth').valueAsNumber/100,-.15,.15)],['stanceAssist','assist',()=>$('stanceAssist').checked]]){
+  $(id).onchange=()=>{const val=read();if(typeof val==='number'&&!Number.isFinite(val))return;edit(()=>{state.stance=copy(stanceConfig());state.stance[key]=val})};
+}
+$('friction').oninput=()=>$('frictionValue').textContent=Number($('friction').value).toFixed(2);
+$('stanceOverlay').onchange=drawStance;
+$('checkStance').onclick=()=>{if(!stanceReady())return;try{const r=S.assess(model,state.support,supportDimensions(),stanceConfig());showStance(r,r.ok?'Static contact check passed':'Contact / equilibrium check not satisfied');}catch(e){message(e.message,true)}};
+$('solveStance').onclick=()=>{
+  if(!stanceReady())return;
+  const cfg=copy(stanceConfig());
+  // Existing semantic pins must also be respected: don't override them silently.
+  if(Object.keys(state.pins??{}).length){message('Clear semantic pose pins before solving surface-relative contacts.',true);return}
+  try{
+    const r=S.solve(model,state.support,supportDimensions(),cfg);
+    if(!r.applied){showStance(r.initial,'No feasible correction found. Original pose retained.',true,false);message('Try moving the body nearer the intended surfaces, adjusting the contact selection or reducing the height change.',true);return}
+    const translation=state.translation_m.map((x,i)=>x+r.delta.getComponent(i));
+    if(translation.some(x=>Math.abs(x)>5)){apply();message('Correction exceeds placement range.',true);return}
+    const next=copy(state);next.stance=cfg;next.translation_m=translation;
+    R.recordOffsets(model,next);next.rig={...model.rig};
+    applyPose(model,next,factor(next.metric));
+    const check=S.assess(model,next.support,supportDimensions(),cfg);
+    if(!check.ok){apply();showStance(check,'Serialized correction did not satisfy contact checks; original retained.',false,false);return}
+    remember();state=next;setDirty(true);syncControls();refreshJointList();apply();
+    showStance(check,'Static contact check passed · correction applied');message('Surface-relative correction applied. This is not a muscle-force or gravity simulation.');
+  }catch(e){apply();message(e.message,true)}
 };
 syncControls();await refreshCatalog();
